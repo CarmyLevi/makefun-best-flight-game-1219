@@ -1,9 +1,10 @@
-// weather-wind.js — angin, crosswind, dan sel badai LANGIT SENJA.
-// Modul murni: angin mendorong pesawat, sel badai memberi damage dan
+// weather-wind.js — angin, crosswind, gust event, dan sel badai LANGIT SENJA.
+// Modul murni: angin mendorong pesawat, gust event mendorong menyamping
+// sesaat (jadwal deterministik per rute), sel badai memberi damage dan
 // turbulensi, crosswind di runway menyulitkan landing. Deterministik
-// dari waktu misi (gust memakai sinus, bukan acak bebas).
+// dari waktu misi (gust memakai jadwal seed rute, bukan acak bebas).
 
-import { angleDiff } from "./random.js";
+import { angleDiff, hashSeed } from "./random.js";
 
 // Angin misi: arah angin bertiup KE (derajat kompas) + kecepatan knot.
 // Mengembalikan vektor drift dunia (unit/detik) termasuk gust sinus.
@@ -40,6 +41,36 @@ export function turbulenceRoll(timeSec) {
 }
 
 export const STORM_DAMAGE_PER_SEC = 2.4;
+
+// Gust crosswind event: embusan menyamping singkat pada jadwal tetap
+// per rute (periode 24 dtk, durasi 4,2 dtk, offset dari seed rute).
+// Deterministik penuh: gustEvent(rute, t) selalu sama untuk t yang sama,
+// jadi test bisa mengasersi dorongan dan HUD bisa memperingatkan pilot.
+export const GUST_PERIOD_SEC = 24;
+export const GUST_DURATION_SEC = 4.2;
+
+export function gustEvent(routeId, timeSec) {
+  const offset = (hashSeed("gust-" + routeId) % 240) / 10; // 0..23,9 dtk
+  const cycle = Math.floor((timeSec + offset) / GUST_PERIOD_SEC);
+  const phase = (timeSec + offset) % GUST_PERIOD_SEC;
+  if (phase >= GUST_DURATION_SEC) return { active: false, kt: 0, side: 0, cycle };
+  const strengthSeed = hashSeed("gust-" + routeId + "-" + cycle);
+  const kt = 11 + (strengthSeed % 9); // 11..19 kt
+  const side = strengthSeed % 2 === 0 ? 1 : -1; // +1 dorong ke kanan heading
+  const ramp = Math.sin((phase / GUST_DURATION_SEC) * Math.PI); // naik-turun halus
+  return { active: true, kt: Math.round(kt * ramp * 10) / 10, side, cycle };
+}
+
+// Vektor dorongan gust dalam koordinat dunia untuk heading pesawat:
+// komponen menyamping (kanan/kiri heading), bukan searah angin misi.
+export function gustVector(routeId, timeSec, headingDeg) {
+  const gust = gustEvent(routeId, timeSec);
+  if (!gust.active) return { x: 0, y: 0, active: false, kt: 0, side: 0 };
+  const rad = headingDeg * Math.PI / 180;
+  const rx = Math.cos(rad), ry = Math.sin(rad); // vektor kanan heading
+  const speed = gust.kt * 0.5 * gust.side;
+  return { x: rx * speed, y: ry * speed, active: true, kt: gust.kt, side: gust.side };
+}
 
 // Nama arah kompas 8 titik untuk label angin (mis. "Timur Laut").
 export function windCompassLabel(dir) {

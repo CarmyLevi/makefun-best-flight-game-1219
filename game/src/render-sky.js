@@ -1,9 +1,12 @@
 // render-sky.js — gambar dunia LANGIT SENJA di canvas 1280x800: langit senja,
-// laut, pulau + runway, ring emas, sel badai, rival ghost, pesawat chase-view
-// dan panel cockpit. Proyeksi pseudo-3D dari posisi dunia pesawat.
+// laut, pulau + runway, ring emas, sel badai, rival ghost balapan (posisi
+// ghost sungguhan dari pace par rute), pesawat chase-view dan panel cockpit.
+// Proyeksi pseudo-3D dari posisi dunia pesawat. Label cover diperbesar
+// (ring 34px, rival 24px, badai 26px) supaya terbaca di downscale 768x480.
 
 import { ISLANDS, runwayEnds } from "./world-archipelago.js";
 import { clamp, hashSeed } from "./random.js";
+import { ghostPosition } from "./missions-routes.js";
 
 export const VIEW_W = 1280;
 export const VIEW_H = 800;
@@ -132,14 +135,14 @@ function drawIsland(ctx, state, island, isDest, night) {
   }
   drawRunway(ctx, state, island, isDest, night);
   if (c.fwd < 3400 && w > 60) {
-    ctx.font = "700 19px 'Segoe UI', Arial, sans-serif";
+    ctx.font = "800 24px 'Segoe UI', Arial, sans-serif";
     ctx.textAlign = "center";
-    ctx.lineWidth = 4; ctx.strokeStyle = "rgba(10,10,20,0.75)";
+    ctx.lineWidth = 5; ctx.strokeStyle = "rgba(10,10,20,0.8)";
     const label = isDest ? island.name + " · RUNWAY" : island.name;
-    const labelX = isDest ? c.sx + w * 0.34 : c.sx;
-    ctx.strokeText(label, labelX, c.sy - h * 0.62 - 8);
+    const labelX = isDest ? c.sx + w * 0.46 : c.sx;
+    ctx.strokeText(label, labelX, c.sy - h * 0.62 - 14);
     ctx.fillStyle = isDest ? "#ffd166" : "#ffffff";
-    ctx.fillText(label, labelX, c.sy - h * 0.62 - 8);
+    ctx.fillText(label, labelX, c.sy - h * 0.62 - 14);
   }
 }
 
@@ -204,12 +207,12 @@ function drawRing(ctx, state, ring, status, label) {
     ctx.beginPath(); ctx.arc(p.sx, p.sy + r * 0.55, clamp(r * 0.12, 3, 16), 0, Math.PI * 2); ctx.fill();
   }
   if (isNext && label) {
-    ctx.font = "800 27px 'Segoe UI', Arial, sans-serif";
+    ctx.font = "800 34px 'Segoe UI', Arial, sans-serif";
     ctx.textAlign = "center";
-    ctx.lineWidth = 6; ctx.strokeStyle = "rgba(10,10,20,0.85)";
-    ctx.strokeText(label, p.sx, p.sy - r - 14);
+    ctx.lineWidth = 7; ctx.strokeStyle = "rgba(10,10,20,0.9)";
+    ctx.strokeText(label, p.sx - r * 0.5, p.sy - r - 14);
     ctx.fillStyle = "#ffd166";
-    ctx.fillText(label, p.sx, p.sy - r - 14);
+    ctx.fillText(label, p.sx - r * 0.5, p.sy - r - 14);
   }
   ctx.restore();
 }
@@ -238,9 +241,9 @@ function drawStormCell(ctx, state, cell) {
     ctx.moveTo(p.sx, p.sy + 8); ctx.lineTo(p.sx - 12, p.sy + w * 0.22); ctx.lineTo(p.sx + 4, p.sy + w * 0.2); ctx.lineTo(p.sx - 8, p.sy + w * 0.4);
     ctx.stroke();
   }
-  ctx.font = "800 20px 'Segoe UI', Arial, sans-serif";
+  ctx.font = "800 26px 'Segoe UI', Arial, sans-serif";
   ctx.textAlign = "center";
-  ctx.lineWidth = 5; ctx.strokeStyle = "rgba(10,10,20,0.85)";
+  ctx.lineWidth = 6; ctx.strokeStyle = "rgba(10,10,20,0.9)";
   ctx.strokeText("SEL BADAI", p.sx, p.sy - w * 0.2);
   ctx.fillStyle = "#cfd8ff";
   ctx.fillText("SEL BADAI", p.sx, p.sy - w * 0.2);
@@ -306,23 +309,44 @@ export function drawPlaneShape(ctx, cx, cy, width, roll, aircraft, opts) {
   ctx.restore();
 }
 
-function drawRivalGhost(ctx, state, rivalName) {
-  const rad = state.heading * Math.PI / 180;
-  const fx = Math.sin(rad), fy = -Math.cos(rad);
-  const rx = Math.cos(rad), ry = Math.sin(rad);
-  const gx = state.x + fx * 620 + rx * 400;
-  const gy = state.y + fy * 620 + ry * 400;
-  const p = project(state, gx, gy, state.altitude + 24);
+// Rival ghost: di rute ghost/formasi posisinya dari pace par sungguhan
+// (ghostPosition), di rute lain rival terbang formasi di sisi kanan.
+// Label menyertakan split time bila ghost race aktif.
+function drawRivalGhost(ctx, state, rivalName, mission) {
+  let gx, gy, galt, splitLabel = "";
+  if (mission && mission.ghost) {
+    const gp = ghostPosition(mission, state.time);
+    // Lane balap rival digeser 90 unit ke kanan jalur supaya pesawat
+    // rival terlihat di frame (tidak tertutup pesawat pemain, tidak
+    // keluar layar saat ghost dekat di depan).
+    const hRad = state.heading * Math.PI / 180;
+    gx = gp.x + Math.cos(hRad) * 90;
+    gy = gp.y + Math.sin(hRad) * 90;
+    galt = gp.altitude;
+    if (mission.ghost.splitSec !== null) {
+      splitLabel = mission.ghost.ahead
+        ? " · GHOST " + mission.ghost.splitSec + "s"
+        : " · GHOST +" + mission.ghost.splitSec + "s";
+    }
+  } else {
+    const rad = state.heading * Math.PI / 180;
+    const fx = Math.sin(rad), fy = -Math.cos(rad);
+    const rx = Math.cos(rad), ry = Math.sin(rad);
+    gx = state.x + fx * 620 + rx * 400;
+    gy = state.y + fy * 620 + ry * 400;
+    galt = state.altitude + 24;
+  }
+  const p = project(state, gx, gy, galt);
   if (!p) return;
-  const gw = clamp(120 * p.scale * 1.4, 60, 170);
+  const gw = clamp(120 * p.scale * 1.4, 70, 190);
   drawPlaneShape(ctx, p.sx, p.sy, gw, -0.35, null, { ghost: true, alpha: 0.88 });
-  ctx.font = "800 19px 'Segoe UI', Arial, sans-serif";
+  ctx.font = "800 24px 'Segoe UI', Arial, sans-serif";
   ctx.textAlign = "center";
-  ctx.lineWidth = 5; ctx.strokeStyle = "rgba(10,10,20,0.85)";
-  const label = "RIVAL · " + rivalName;
-  ctx.strokeText(label, p.sx, p.sy - 64);
+  ctx.lineWidth = 6; ctx.strokeStyle = "rgba(10,10,20,0.9)";
+  const label = "RIVAL · " + rivalName + splitLabel;
+  ctx.strokeText(label, p.sx, p.sy - 72);
   ctx.fillStyle = "#cfe0ff";
-  ctx.fillText(label, p.sx, p.sy - 64);
+  ctx.fillText(label, p.sx, p.sy - 72);
 }
 
 export function drawWorld(ctx, view) {
@@ -347,7 +371,7 @@ export function drawWorld(ctx, view) {
     drawRing(ctx, state, ring, status, label);
   });
 
-  drawRivalGhost(ctx, state, view.rivalName || "Sriti Turbo");
+  drawRivalGhost(ctx, state, view.rivalName || "Sriti Turbo", mission);
 
   if (camera === "cockpit") {
     drawCockpitPanel(ctx, view);
@@ -472,6 +496,13 @@ export function drawArchipelagoMap(ctx, x, y, w, h, opts) {
     for (const cell of o.mission.storms) {
       ctx.fillStyle = "rgba(120,130,170,0.8)";
       ctx.beginPath(); ctx.arc(sx(cell.x), sy(cell.y), Math.max(4, (cell.radius / 8000) * w), 0, Math.PI * 2); ctx.fill();
+    }
+    if (o.mission.ghost && o.state) {
+      const gp = ghostPosition(o.mission, o.state.time);
+      ctx.fillStyle = "#cfe0ff";
+      ctx.beginPath(); ctx.arc(sx(gp.x), sy(gp.y), 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#6d86b8"; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(sx(gp.x), sy(gp.y), 7, 0, Math.PI * 2); ctx.stroke();
     }
   }
   if (o.state) {

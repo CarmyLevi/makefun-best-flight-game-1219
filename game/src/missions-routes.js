@@ -1,11 +1,13 @@
-// missions-routes.js — 18 rute kurir LANGIT SENJA dalam campaign 3 bab,
-// 6 pola goal berlogika penuh (paket, slalom, rescue, recon, storm, malam)
-// dan 12 varian parameternya, plus simulasi misi dan verdict skor.
+// missions-routes.js — 18 rute kurir LANGIT SENJA dalam campaign 3 bab:
+// 12 pola goal berlogika penuh (paket, slalom, rescue, recon, storm, malam,
+// kargo berat, balap ghost, survei grid, lembah rendah, formasi, glide
+// darurat) dan 6 varian parameternya, plus ghost race di 3 rute, simulasi
+// misi, dan verdict skor dengan grade letter S/A/B/C.
 // Modul murni: simulasi yang sama dipakai game, screenshot, dan test.
 
 import { getIsland, headingTo } from "./world-archipelago.js";
-import { createFlightState, stepFlight, gradeLanding, autopilotInput } from "./flight-model.js";
-import { createRng, clamp } from "./random.js";
+import { createFlightState, stepFlight, gradeLanding, autopilotInput, effectiveStallSpeed } from "./flight-model.js";
+import { createRng, clamp, hashSeed } from "./random.js";
 
 export const GOAL_TYPES = {
   paket: { name: "Antar Paket", desc: "Bawa paket utuh, mendarat dengan damage rendah." },
@@ -14,6 +16,12 @@ export const GOAL_TYPES = {
   recon: { name: "Foto Recon", desc: "Dekati ring di landmark untuk memotretnya." },
   storm: { name: "Storm Run", desc: "Tembus gerbang ring di tepi sel badai." },
   malam: { name: "Landing Presisi Malam", desc: "Mendarat presisi di landasan berlampu." },
+  kargo: { name: "Kargo Berat", desc: "Muatan 380 kg menaikkan stall speed: jaga speed, hindari stall." },
+  balap: { name: "Balap Ghost", desc: "Kalahkan split time rival ghost di tiap ring." },
+  survei: { name: "Survei Grid", desc: "Kunjungi 3 titik survei bebas urutan, lalu mendarat." },
+  lembah: { name: "Lembah Rendah", desc: "Tetap di bawah plafon 430 m di antara ring lembah." },
+  formasi: { name: "Formasi Senja", desc: "Ikuti ghost leader dekat-dekat menuju kapal karam." },
+  darurat: { name: "Glide Darurat", desc: "Mesin batuk dan bahan bakar boros: meluncur hemat ke runway." },
 };
 
 export const CHAPTERS = [
@@ -22,26 +30,29 @@ export const CHAPTERS = [
   { id: 3, name: "Bab 3 — Malam Badai" },
 ];
 
-// 18 rute: 6 pola goal x 3 bab. Varian dibedakan angin, ring, badai, malam.
+// 18 rute: 12 goal berlogika penuh + 6 varian parameter (rute 07 paket,
+// 09 rescue, 11 storm, 12 malam, 16 recon, 17 storm). Ghost race rival di
+// 3 rute (07, 08, 14): rival terbang rute sama, split tampil di HUD.
+// cargoKg menaikkan stall speed; parTime = waktu target grade S.
 export const ROUTES = [
-  { id: "rute-01", no: 1, name: "Paket Perdana ke Pulau Sora", chapter: 1, goal: "paket", from: "awan", to: "sora", rings: 3, timeLimit: 210, wind: { dir: 80, kt: 6 }, storms: 0, night: false },
-  { id: "rute-02", no: 2, name: "Slalom Teluk Awan", chapter: 1, goal: "slalom", from: "awan", to: "dara", rings: 5, timeLimit: 200, wind: { dir: 120, kt: 8 }, storms: 0, night: false },
-  { id: "rute-03", no: 3, name: "Rescue Perahu Sora", chapter: 1, goal: "rescue", from: "sora", to: "awan", rings: 3, timeLimit: 230, wind: { dir: 60, kt: 9 }, storms: 0, night: false },
-  { id: "rute-04", no: 4, name: "Foto Suar Kala", chapter: 1, goal: "recon", from: "dara", to: "kala", rings: 4, timeLimit: 220, wind: { dir: 150, kt: 7 }, storms: 0, night: false },
-  { id: "rute-05", no: 5, name: "Gerbang Angin Ombak", chapter: 1, goal: "storm", from: "ombak", to: "tala", rings: 4, timeLimit: 225, wind: { dir: 200, kt: 11 }, storms: 1, night: false },
-  { id: "rute-06", no: 6, name: "Senja Terakhir di Tala", chapter: 1, goal: "malam", from: "tala", to: "wira", rings: 3, timeLimit: 215, wind: { dir: 90, kt: 8 }, storms: 0, night: true },
-  { id: "rute-07", no: 7, name: "Antar Paket ke Pulau Kala", chapter: 2, goal: "paket", from: "awan", to: "kala", rings: 5, timeLimit: 240, wind: { dir: 140, kt: 12 }, storms: 1, night: false },
-  { id: "rute-08", no: 8, name: "Slalom Karang Dara", chapter: 2, goal: "slalom", from: "kala", to: "luma", rings: 6, timeLimit: 215, wind: { dir: 100, kt: 13 }, storms: 0, night: false },
-  { id: "rute-09", no: 9, name: "Rescue Nelayan Mira", chapter: 2, goal: "rescue", from: "kala", to: "mira", rings: 4, timeLimit: 240, wind: { dir: 170, kt: 12 }, storms: 1, night: false },
-  { id: "rute-10", no: 10, name: "Foto Kawah Mira", chapter: 2, goal: "recon", from: "luma", to: "mira", rings: 5, timeLimit: 230, wind: { dir: 220, kt: 10 }, storms: 0, night: false },
-  { id: "rute-11", no: 11, name: "Storm Run Bukit Wira", chapter: 2, goal: "storm", from: "wira", to: "sinta", rings: 5, timeLimit: 235, wind: { dir: 250, kt: 15 }, storms: 2, night: false },
-  { id: "rute-12", no: 12, name: "Presisi Malam Sinta", chapter: 2, goal: "malam", from: "sinta", to: "mira", rings: 4, timeLimit: 225, wind: { dir: 110, kt: 11 }, storms: 0, night: true },
-  { id: "rute-13", no: 13, name: "Paket Obat ke Pulau Mira", chapter: 3, goal: "paket", from: "sora", to: "mira", rings: 5, timeLimit: 250, wind: { dir: 190, kt: 16 }, storms: 2, night: false },
-  { id: "rute-14", no: 14, name: "Slalom Badai Luma", chapter: 3, goal: "slalom", from: "mira", to: "luma", rings: 6, timeLimit: 225, wind: { dir: 160, kt: 17 }, storms: 1, night: false },
-  { id: "rute-15", no: 15, name: "Rescue Kapal Karam", chapter: 3, goal: "rescue", from: "ombak", to: "kala", rings: 4, timeLimit: 255, wind: { dir: 230, kt: 15 }, storms: 2, night: false },
-  { id: "rute-16", no: 16, name: "Foto Gerbang Sinta", chapter: 3, goal: "recon", from: "wira", to: "sinta", rings: 5, timeLimit: 235, wind: { dir: 130, kt: 14 }, storms: 1, night: false },
-  { id: "rute-17", no: 17, name: "Storm Run Tengah Malam", chapter: 3, goal: "storm", from: "kala", to: "wira", rings: 5, timeLimit: 245, wind: { dir: 270, kt: 18 }, storms: 2, night: true },
-  { id: "rute-18", no: 18, name: "Kurir Terakhir Senja", chapter: 3, goal: "malam", from: "luma", to: "awan", rings: 5, timeLimit: 260, wind: { dir: 95, kt: 13 }, storms: 1, night: true },
+  { id: "rute-01", no: 1, name: "Paket Perdana ke Pulau Sora", chapter: 1, goal: "paket", from: "awan", to: "sora", rings: 3, timeLimit: 210, parTime: 152, cargoKg: 120, wind: { dir: 80, kt: 6 }, storms: 0, night: false },
+  { id: "rute-02", no: 2, name: "Slalom Teluk Awan", chapter: 1, goal: "slalom", from: "awan", to: "dara", rings: 5, timeLimit: 200, parTime: 146, cargoKg: 0, wind: { dir: 120, kt: 8 }, storms: 0, night: false },
+  { id: "rute-03", no: 3, name: "Rescue Perahu Sora", chapter: 1, goal: "rescue", from: "sora", to: "awan", rings: 3, timeLimit: 230, parTime: 170, cargoKg: 0, wind: { dir: 60, kt: 9 }, storms: 0, night: false },
+  { id: "rute-04", no: 4, name: "Foto Suar Kala", chapter: 1, goal: "recon", from: "dara", to: "kala", rings: 4, timeLimit: 220, parTime: 150, cargoKg: 0, wind: { dir: 150, kt: 7 }, storms: 0, night: false },
+  { id: "rute-05", no: 5, name: "Gerbang Angin Ombak", chapter: 1, goal: "storm", from: "ombak", to: "tala", rings: 4, timeLimit: 225, parTime: 138, cargoKg: 0, wind: { dir: 200, kt: 11 }, storms: 1, night: false },
+  { id: "rute-06", no: 6, name: "Senja Terakhir di Tala", chapter: 1, goal: "malam", from: "tala", to: "wira", rings: 3, timeLimit: 215, parTime: 140, cargoKg: 0, wind: { dir: 90, kt: 8 }, storms: 0, night: true },
+  { id: "rute-07", no: 7, name: "Antar Paket ke Pulau Kala", chapter: 2, goal: "paket", from: "awan", to: "kala", rings: 5, timeLimit: 240, parTime: 186, cargoKg: 180, ghost: true, wind: { dir: 140, kt: 12 }, storms: 1, night: false },
+  { id: "rute-08", no: 8, name: "Balap Ghost Karang Dara", chapter: 2, goal: "balap", from: "kala", to: "luma", rings: 6, timeLimit: 215, parTime: 140, cargoKg: 0, ghost: true, wind: { dir: 100, kt: 13 }, storms: 0, night: false },
+  { id: "rute-09", no: 9, name: "Rescue Nelayan Mira", chapter: 2, goal: "rescue", from: "kala", to: "mira", rings: 4, timeLimit: 240, parTime: 156, cargoKg: 0, wind: { dir: 170, kt: 12 }, storms: 1, night: false },
+  { id: "rute-10", no: 10, name: "Survei Grid Kawah Mira", chapter: 2, goal: "survei", from: "luma", to: "mira", rings: 5, timeLimit: 230, parTime: 158, cargoKg: 0, wind: { dir: 220, kt: 10 }, storms: 0, night: false },
+  { id: "rute-11", no: 11, name: "Storm Run Bukit Wira", chapter: 2, goal: "storm", from: "wira", to: "sinta", rings: 5, timeLimit: 235, parTime: 144, cargoKg: 0, wind: { dir: 250, kt: 15 }, storms: 2, night: false },
+  { id: "rute-12", no: 12, name: "Presisi Malam Sinta", chapter: 2, goal: "malam", from: "sinta", to: "mira", rings: 4, timeLimit: 225, parTime: 182, cargoKg: 0, wind: { dir: 110, kt: 11 }, storms: 0, night: true },
+  { id: "rute-13", no: 13, name: "Kargo Obat Berat ke Mira", chapter: 3, goal: "kargo", from: "sora", to: "mira", rings: 5, timeLimit: 250, parTime: 188, cargoKg: 380, wind: { dir: 190, kt: 16 }, storms: 2, night: false },
+  { id: "rute-14", no: 14, name: "Lembah Rendah Badai Luma", chapter: 3, goal: "lembah", from: "mira", to: "luma", rings: 6, timeLimit: 225, parTime: 136, cargoKg: 0, ghost: true, wind: { dir: 160, kt: 17 }, storms: 1, night: false },
+  { id: "rute-15", no: 15, name: "Formasi Rescue Kapal Karam", chapter: 3, goal: "formasi", from: "ombak", to: "kala", rings: 4, timeLimit: 255, parTime: 164, cargoKg: 0, wind: { dir: 230, kt: 15 }, storms: 2, night: false },
+  { id: "rute-16", no: 16, name: "Foto Gerbang Sinta", chapter: 3, goal: "recon", from: "wira", to: "sinta", rings: 5, timeLimit: 235, parTime: 142, cargoKg: 0, wind: { dir: 130, kt: 14 }, storms: 1, night: false },
+  { id: "rute-17", no: 17, name: "Storm Run Tengah Malam", chapter: 3, goal: "storm", from: "kala", to: "wira", rings: 5, timeLimit: 245, parTime: 146, cargoKg: 0, wind: { dir: 270, kt: 18 }, storms: 2, night: true },
+  { id: "rute-18", no: 18, name: "Glide Darurat Kurir Terakhir", chapter: 3, goal: "darurat", from: "luma", to: "awan", rings: 5, timeLimit: 260, parTime: 200, cargoKg: 90, wind: { dir: 95, kt: 13 }, storms: 1, night: true },
 ];
 
 export function getRoute(id) {
@@ -66,6 +77,13 @@ export function buildRings(route) {
     if (route.goal === "recon" && i % 2 === 0) kind = "foto";
     if (route.goal === "storm" && i === route.rings - 2) kind = "gerbang-badai";
     if (route.goal === "slalom") altitude = 650 - t * 180 + (i % 2 === 0 ? 110 : -80);
+    // Goal v2: survei = 3 titik bebas urutan; lembah = ring rendah di
+    // bawah plafon; formasi = ring mengikuti jalur leader; balap =
+    // checkpoint split ghost; kargo/darurat memakai ring standar.
+    if (route.goal === "survei" && i % 2 === 0) { kind = "survei"; altitude = 520 - t * 120; }
+    if (route.goal === "lembah") { kind = "lembah"; altitude = 340 - t * 90 + (i % 2 === 0 ? 40 : -30); }
+    if (route.goal === "formasi") { kind = "formasi"; altitude = 560 - t * 160; }
+    if (route.goal === "balap") { kind = "checkpoint"; altitude = 640 - t * 200 + (i % 2 === 0 ? 70 : -50); }
     rings.push({
       index: i,
       x: Math.round(from.x + dx * t + px * sway),
@@ -96,10 +114,56 @@ export function buildStorms(route) {
   return cells;
 }
 
+// Ghost rival: terbang rute yang sama pada pace par (parTime dibagi rata
+// per ring + final). Split = waktu pemain di ring dikurangi waktu ghost;
+// negatif berarti pemain di depan. Posisi ghost diinterpolasi antar ring
+// supaya render bisa menggambar pesawat rival yang benar-benar balapan.
+export function createGhost(route, rings) {
+  // Pace ghost berbasis jarak rute sungguhan: split tiap ring sebanding
+  // jarak kumulatif (start -> ring -> runway), dengan 18% par dicadangkan
+  // untuk final approach. Balapan ketat dan koheren sampai landing.
+  const from = getIsland(route.from), to = getIsland(route.to);
+  const points = [{ x: from.x, y: from.y + 320 }, ...rings, { x: to.x, y: to.y }];
+  const legs = [];
+  let totalDist = 0;
+  for (let i = 1; i < points.length; i++) {
+    const d = Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+    legs.push(d); totalDist += d;
+  }
+  // Allowance lepas landas + climb ke ring pertama (ghost juga harus
+  // takeoff dan menanjak, bukan teleport di pace cruise).
+  const allowance = Math.min(55, route.parTime * 0.3);
+  let acc = 0;
+  const splits = rings.map((ring, i) => {
+    acc += legs[i];
+    return Math.round((allowance + (route.parTime * 0.82 - allowance) * (acc / totalDist)) * 10) / 10;
+  });
+  return { splits, parFinish: route.parTime, ringIndex: 0, splitSec: null, ahead: false, finished: false };
+}
+
+export function ghostPosition(mission, timeSec) {
+  const route = mission.route;
+  const from = getIsland(route.from), to = getIsland(route.to);
+  const points = [{ x: from.x, y: from.y + 320, altitude: 60 }, ...mission.rings, { x: to.x, y: to.y, altitude: 30 }];
+  const times = [0, ...mission.ghost.splits, mission.ghost.parFinish];
+  let seg = 0;
+  while (seg < times.length - 2 && timeSec > times[seg + 1]) seg++;
+  const t0 = times[seg], t1 = times[seg + 1];
+  const f = clamp((timeSec - t0) / Math.max(1, t1 - t0), 0, 1);
+  const a = points[seg], b = points[seg + 1];
+  return {
+    x: a.x + (b.x - a.x) * f,
+    y: a.y + (b.y - a.y) * f,
+    altitude: a.altitude + (b.altitude - a.altitude) * f,
+    seg,
+  };
+}
+
 export function createMission(route) {
+  const rings = buildRings(route);
   return {
     route,
-    rings: buildRings(route),
+    rings,
     storms: buildStorms(route),
     nextRing: 0,
     ringsPassed: 0,
@@ -111,15 +175,81 @@ export function createMission(route) {
     finished: false,
     grade: null,
     landing: null,
+    // State goal v2.
+    ghost: route.ghost || route.goal === "balap" || route.goal === "formasi" ? createGhost(route, rings) : null,
+    surveyDone: new Set(),
+    ceilingBreakSec: 0,
+    formationSec: 0,
+    gustHits: 0,
+    wasGust: false,
   };
 }
+
+export const LEMBAH_CEILING_M = 430;
+export const FORMATION_RANGE = 520;
 
 const RING_CAPTURE_DIST = 115;
 const RING_CAPTURE_ALT = 130;
 
+// Catat split ghost saat ring terlewati (negatif = pemain di depan).
+function recordGhostSplit(mission, state, ringIndex) {
+  if (!mission.ghost) return;
+  const ghostTime = mission.ghost.splits[ringIndex];
+  if (ghostTime === undefined) return;
+  mission.ghost.splitSec = Math.round((state.time - ghostTime) * 10) / 10;
+  mission.ghost.ahead = mission.ghost.splitSec < 0;
+  mission.ghost.ringIndex = ringIndex + 1;
+  const label = mission.ghost.splitSec < 0
+    ? "Split ghost " + mission.ghost.splitSec + " dtk (di depan rival)"
+    : "Split ghost +" + mission.ghost.splitSec + " dtk (di belakang rival)";
+  mission.events.push(label);
+}
+
 // Perbarui progres goal dari posisi pesawat; catat event replay.
-export function updateMission(mission, state) {
+// dt dipakai goal lembah (detik di atas plafon) dan formasi (detik rapat).
+export function updateMission(mission, state, dt) {
   mission.elapsed = state.time;
+  const step = dt || 0.1;
+  // Log gust sekali per event dengan kt puncak event itu: lacak puncak
+  // selama gust aktif, tulis event replay saat gust berakhir.
+  if (state.gustActive) {
+    mission.wasGust = true;
+    if (state.gustKt >= (mission.gustPeakKt || 0)) {
+      mission.gustPeakKt = state.gustKt;
+      mission.gustPeakSide = state.gustSide;
+    }
+  } else if (mission.wasGust) {
+    mission.wasGust = false;
+    if ((mission.gustPeakKt || 0) >= 8) {
+      mission.gustHits++;
+      mission.events.push("Gust crosswind " + Math.round(mission.gustPeakKt) + " kt mendorong pesawat " + (mission.gustPeakSide > 0 ? "ke kanan" : "ke kiri"));
+    }
+    mission.gustPeakKt = 0;
+  }
+
+  // Lembah Rendah: detik di atas plafon mengurangi bonus lembah.
+  if (mission.route.goal === "lembah" && state.airborne && state.altitude > LEMBAH_CEILING_M) {
+    mission.ceilingBreakSec += step;
+  }
+  // Formasi Senja: detik terbang rapat di dekat ghost leader.
+  if (mission.route.goal === "formasi" && state.airborne) {
+    const leader = ghostPosition({ ...mission, ghost: mission.ghost || createGhost(mission.route, mission.rings) }, state.time);
+    const d = Math.hypot(state.x - leader.x, state.y - leader.y);
+    if (d < FORMATION_RANGE && Math.abs(state.altitude - leader.altitude) < 160) mission.formationSec += step;
+  }
+
+  // Survei Grid: titik survei bebas urutan, ring lain tetap berurutan.
+  if (mission.route.goal === "survei" && state.airborne) {
+    for (const ring of mission.rings) {
+      if (ring.kind !== "survei" || mission.surveyDone.has(ring.index)) continue;
+      const d = Math.hypot(state.x - ring.x, state.y - ring.y);
+      if (d < RING_CAPTURE_DIST + 40 && Math.abs(state.altitude - ring.altitude) < RING_CAPTURE_ALT + 30) {
+        mission.surveyDone.add(ring.index);
+        mission.events.push("Titik survei " + mission.surveyDone.size + "/3 tercatat di grid " + (ring.index + 1));
+      }
+    }
+  }
+
   const ring = mission.rings[mission.nextRing];
   if (ring && state.airborne) {
     const d = Math.hypot(state.x - ring.x, state.y - ring.y);
@@ -129,10 +259,27 @@ export function updateMission(mission, state) {
       if (ring.kind === "foto") { mission.photos++; mission.events.push("Foto landmark " + mission.photos + " terambil di ring " + (ring.index + 1)); }
       else if (ring.kind === "rescue") { mission.rescueDone = true; mission.events.push("Korban rescue terangkat dari laut"); }
       else if (ring.kind === "gerbang-badai") { mission.stormGateDone = true; mission.events.push("Gerbang badai terlewati di tepi sel badai"); }
+      else if (ring.kind === "survei") { mission.surveyDone.add(ring.index); mission.events.push("Ring survei " + (ring.index + 1) + " terlewati, grid tercatat"); }
+      else if (ring.kind === "lembah") mission.events.push("Ring lembah " + (ring.index + 1) + " terlewati di bawah plafon");
+      else if (ring.kind === "formasi") mission.events.push("Ring formasi " + (ring.index + 1) + " terlewati mengikuti leader");
+      else if (ring.kind === "checkpoint") mission.events.push("Checkpoint balap " + (ring.index + 1) + " terlewati");
       else mission.events.push("Ring " + (ring.index + 1) + "/" + mission.rings.length + " terlewati");
+      recordGhostSplit(mission, state, ring.index);
     }
   }
   return mission;
+}
+
+// Target autopilot/pilot: survei mengejar titik survei terdekat yang belum
+// tercatat bila ring berurutan berikutnya adalah titik survei jauh.
+export function surveyTarget(mission, state) {
+  let best = null, bestDist = Infinity;
+  for (const ring of mission.rings) {
+    if (ring.kind !== "survei" || mission.surveyDone.has(ring.index)) continue;
+    const d = Math.hypot(state.x - ring.x, state.y - ring.y);
+    if (d < bestDist) { bestDist = d; best = ring; }
+  }
+  return best;
 }
 
 export function missionTarget(mission, state) {
@@ -146,8 +293,30 @@ export function runningScore(mission, state) {
   let score = mission.ringsPassed * 250 + mission.photos * 120;
   if (mission.rescueDone) score += 350;
   if (mission.stormGateDone) score += 300;
+  score += mission.surveyDone.size * 130;
+  if (mission.ghost && mission.ghost.splitSec !== null && mission.ghost.ahead) score += 150;
+  if (mission.route.goal === "formasi") score += Math.min(300, Math.round(mission.formationSec * 4));
   score -= Math.round(state.damage) * 7;
   return Math.max(0, score);
+}
+
+// Skor maksimum realistis rute (untuk grade letter): ring + waktu par +
+// bahan bakar penuh + touchdown mulus + bonus goal maksimum.
+export function maxRouteScore(route) {
+  const goalMax = { paket: 300, slalom: 300, rescue: 350, recon: 360, storm: 300, malam: 350, kargo: 380, balap: 400, survei: 390, lembah: 340, formasi: 350, darurat: 360 }[route.goal] || 300;
+  return route.rings * 250 + 800 + 600 + 600 + goalMax;
+}
+
+// Grade letter S/A/B/C dari rasio total terhadap skor maksimum rute.
+// Crash selalu C; S butuh touchdown mulus. Konsisten dengan breakdown:
+// letter dihitung dari total yang sama dengan jumlah baris verdict.
+export function gradeLetterFor(total, route, crashed, landingGrade) {
+  if (crashed) return "C";
+  const ratio = total / maxRouteScore(route);
+  if (ratio >= 0.78 && landingGrade === "mulus") return "S";
+  if (ratio >= 0.66) return "A";
+  if (ratio >= 0.5) return "B";
+  return "C";
 }
 
 // Verdict akhir: baris skor yang menjumlah persis ke total + replay log.
@@ -169,14 +338,26 @@ export function computeVerdict(mission, state) {
     if (route.goal === "recon") { goalBonus = mission.photos * 120; goalLabel = "Foto recon " + mission.photos + " x 120"; }
     if (route.goal === "storm") { goalBonus = mission.stormGateDone ? 300 : 0; goalLabel = "Gerbang badai"; }
     if (route.goal === "malam") { goalBonus = grade === "mulus" ? 350 : 100; goalLabel = "Presisi malam"; }
+    if (route.goal === "kargo") { goalBonus = (state.stallEvents === 0 ? 220 : 60) + (state.fuel > 25 ? 160 : 40); goalLabel = "Kargo berat tanpa stall"; }
+    if (route.goal === "balap") { goalBonus = mission.ghost && mission.ghost.splitSec !== null ? (mission.ghost.ahead ? 400 : 150) : 0; goalLabel = mission.ghost && mission.ghost.ahead ? "Menang balap ghost" : "Balap ghost"; }
+    if (route.goal === "survei") { goalBonus = mission.surveyDone.size * 130; goalLabel = "Survei grid " + mission.surveyDone.size + "/3 x 130"; }
+    if (route.goal === "lembah") { goalBonus = Math.max(0, 340 - Math.round(mission.ceilingBreakSec * 6)); goalLabel = "Lembah di bawah plafon"; }
+    if (route.goal === "formasi") { goalBonus = Math.min(350, Math.round(mission.formationSec * 4) + (mission.ringsPassed === mission.rings.length ? 80 : 0)); goalLabel = "Formasi rapat " + Math.round(mission.formationSec) + " dtk"; }
+    if (route.goal === "darurat") { goalBonus = (state.fuel > 0 ? 200 : 0) + (grade === "mulus" ? 160 : 60); goalLabel = "Glide darurat hemat"; }
   }
   rows.push({ label: goalLabel, value: goalBonus });
   rows.push({ label: "Penalti kerusakan", value: -Math.round(state.damage) * 7 });
   const total = rows.reduce((sum, r) => sum + r.value, 0);
+  const gradeLetter = gradeLetterFor(total, route, crashed, grade);
 
   const log = [];
   log.push("Lepas landas dari " + getIsland(route.from).name + " dengan " + state.aircraftName);
-  for (const ev of mission.events) log.push(ev);
+  // Replay ringkas 10 baris: event terakhir yang relevan (ring/gust/split)
+  // diprioritaskan supaya baris touchdown + grade tidak pernah terpotong.
+  const keyEvents = mission.events.filter((ev) => !ev.startsWith("Ring ") || ev.includes("/" + mission.rings.length));
+  const ringEvents = mission.events.filter((ev) => ev.startsWith("Ring "));
+  const shownEvents = [...ringEvents.slice(0, 3), ...keyEvents.filter((ev) => !ev.startsWith("Ring ")).slice(-2)];
+  for (const ev of shownEvents) log.push(ev);
   if (mission.landing) {
     log.push("Final approach " + getIsland(route.to).name + ", crosswind " + mission.landing.crosswind + " kt");
     log.push("Touchdown: sink " + mission.landing.sink + " m/s, alignment " + mission.landing.align + " derajat");
@@ -187,23 +368,37 @@ export function computeVerdict(mission, state) {
     log.push("Pesawat kehilangan daya angkat sebelum mencapai landasan");
     log.push("Bangkai pesawat ditemukan di perairan dangkal dekat pulau");
   }
-  return { rows, total, log, grade, crashed, routeName: route.name };
+  log.push("Grade akhir " + gradeLetter + " (par " + formatParTime(route.parTime) + ")");
+  return { rows, total, log, grade, crashed, routeName: route.name, gradeLetter, parTime: route.parTime };
+}
+
+export function formatParTime(sec) {
+  const s = Math.round(sec);
+  return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+}
+
+// Mesin batuk rute darurat: thrust turun berkala (deterministik per waktu).
+export function sputterThrust(timeSec) {
+  const phase = timeSec % 31;
+  return phase > 25 && phase < 28 ? 0.62 : 1;
 }
 
 // Simulasi penuh satu misi dengan autopilot (untuk test + staging screenshot).
 export function simulateMission(route, aircraft, mode) {
   const from = getIsland(route.from), dest = getIsland(route.to);
-  const state = createFlightState(from, aircraft);
+  const state = createFlightState(from, aircraft, route.cargoKg || 0);
   state.aircraftName = aircraft.name;
+  if (route.goal === "darurat") { state.fuel = 80; state.fuelBurnMult = 1.35; }
   const mission = createMission(route);
-  const weather = { wind: route.wind, storms: mission.storms };
+  const weather = { wind: route.wind, storms: mission.storms, routeId: route.id };
   const dt = 0.1;
   let wasAirborne = false;
   for (let step = 0; step < 4200; step++) {
     const target = missionTarget(mission, state);
     const input = autopilotInput(state, target, dest, mode || "normal", aircraft);
+    if (route.goal === "darurat") state.thrustMult = sputterThrust(state.time);
     stepFlight(state, input, aircraft, weather, dt);
-    updateMission(mission, state);
+    updateMission(mission, state, dt);
     if (state.airborne) wasAirborne = true;
     if (wasAirborne && state.altitude <= 0.5 && state.climbRate <= 0) {
       mission.landing = gradeLanding(state, dest, route.wind);
@@ -236,7 +431,18 @@ export function dailyRoute(dateText) {
 export function routeCatalogOk() {
   const ids = new Set(ROUTES.map((r) => r.id));
   const goals = new Set(ROUTES.map((r) => r.goal));
-  return ROUTES.length === 18 && ids.size === 18 && goals.size === 6;
+  const ghostRoutes = ROUTES.filter((r) => r.ghost).length;
+  return ROUTES.length === 18 && ids.size === 18 && goals.size === 12 && ghostRoutes === 3;
+}
+
+export function routeTags(route) {
+  const tags = [];
+  if (route.ghost) tags.push("GHOST");
+  if ((route.cargoKg || 0) >= 300) tags.push("KARGO " + route.cargoKg + "kg");
+  else if ((route.cargoKg || 0) > 0) tags.push("KARGO " + route.cargoKg + "kg");
+  if (route.night) tags.push("MALAM");
+  if (route.storms > 0) tags.push(route.storms + " BADAI");
+  return tags;
 }
 
 export function routeHeading(route) {

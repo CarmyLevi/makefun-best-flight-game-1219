@@ -3,7 +3,7 @@
 // dan mode shot deterministik untuk screenshot resmi (?shot=...&seed=N).
 
 import { AIRCRAFT, getAircraft } from "./aircraft-hangar.js";
-import { ROUTES, getRoute, createMission, missionTarget, updateMission, computeVerdict, dailyRoute } from "./missions-routes.js";
+import { ROUTES, getRoute, createMission, missionTarget, updateMission, computeVerdict, dailyRoute, sputterThrust } from "./missions-routes.js";
 import { createFlightState, stepFlight, gradeLanding } from "./flight-model.js";
 import { getIsland } from "./world-archipelago.js";
 import { drawWorld } from "./render-sky.js";
@@ -77,8 +77,9 @@ function startGame() {
   function startFlight() {
     const route = currentRoute();
     const plane = aircraft();
-    game.state = createFlightState(getIsland(route.from), plane);
+    game.state = createFlightState(getIsland(route.from), plane, route.cargoKg || 0);
     game.state.aircraftName = plane.name;
+    if (route.goal === "darurat") { game.state.fuel = 80; game.state.fuelBurnMult = 1.35; }
     game.mission = createMission(route);
     game.verdict = null;
     game.wasAirborne = false;
@@ -143,10 +144,11 @@ function startGame() {
   function update(dt) {
     if (game.screen !== "fly" || game.paused || !game.state) return;
     const route = game.mission.route;
-    const weather = { wind: route.wind, storms: game.mission.storms };
+    const weather = { wind: route.wind, storms: game.mission.storms, routeId: route.id };
     const input = readInput(dt);
+    if (route.goal === "darurat") game.state.thrustMult = sputterThrust(game.state.time);
     stepFlight(game.state, input, aircraft(), weather, dt);
-    updateMission(game.mission, game.state);
+    updateMission(game.mission, game.state, dt);
     if (game.state.airborne) game.wasAirborne = true;
     if (game.mission.ringsPassed > game.lastRingCount) {
       game.lastRingCount = game.mission.ringsPassed;

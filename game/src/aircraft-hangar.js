@@ -38,6 +38,12 @@ export function aircraftCatalogOk() {
   return AIRCRAFT.length === 12 && ids.size === 12;
 }
 
+// Pesawat sanggup membawa kargo rute? Kapasitas cargo pesawat vs cargoKg
+// rute: rute kargo berat 380 kg hanya nyaman di pesawat kargo besar.
+export function canCarryCargo(plane, cargoKg) {
+  return plane.cargo >= (cargoKg || 0);
+}
+
 // Skor total hanggar (jumlah 4 rating) untuk urutan rekomendasi pesawat.
 export function aircraftTotalRating(plane) {
   const r = aircraftRatings(plane);
@@ -45,6 +51,6 @@ export function aircraftTotalRating(plane) {
 }
 
 export function bestAircraftForGoal(goal) {
-  const key = { paket: "cargo", slalom: "agility", rescue: "cargo", recon: "speed", storm: "speed", malam: "agility" }[goal] || "speed";
+  const key = { paket: "cargo", slalom: "agility", rescue: "cargo", recon: "speed", storm: "speed", malam: "agility", kargo: "cargo", balap: "speed", survei: "agility", lembah: "agility", formasi: "agility", darurat: "fuel" }[goal] || "speed";
   return [...AIRCRAFT].sort((a, b) => aircraftRatings(b)[key] - aircraftRatings(a)[key])[0];
 }

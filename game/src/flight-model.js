@@ -1,16 +1,17 @@
 // flight-model.js — model terbang LANGIT SENJA: throttle, pitch/roll,
-// stall, overspeed, bahan bakar, damage, flaps, dan grading landing.
+// stall (naik oleh berat kargo), overspeed, bahan bakar, damage, flaps,
+// dorongan gust crosswind, dan grading landing.
 // Modul murni (tanpa DOM) supaya test Node dan autopilot bisa menerbangkan
 // pesawat sungguhan langkah demi langkah dengan hasil deterministik.
 
 import { clamp, angleDiff, normalizeHeading } from "./random.js";
 import { headingTo, runwayLateral } from "./world-archipelago.js";
-import { windVector, crosswindKt, stormAt, turbulenceRoll, STORM_DAMAGE_PER_SEC } from "./weather-wind.js";
+import { windVector, crosswindKt, stormAt, turbulenceRoll, gustVector, STORM_DAMAGE_PER_SEC } from "./weather-wind.js";
 
 export const SPEED_TO_WORLD = 0.55; // knot -> unit dunia per detik
 export const MAX_ALTITUDE = 2600;
 
-export function createFlightState(island, aircraft) {
+export function createFlightState(island, aircraft, cargoKg) {
   return {
     x: island.x, y: island.y + 320,
     altitude: 0, heading: island.runwayHeading,
@@ -20,7 +21,19 @@ export function createFlightState(island, aircraft) {
     airborne: false, landed: false, crashed: false,
     time: 0, shake: 0,
     aircraftId: aircraft.id,
+    cargoKg: cargoKg || 0,
+    stallEvents: 0,
+    gustActive: false, gustKt: 0, gustSide: 0,
+    fuelBurnMult: 1, thrustMult: 1,
   };
+}
+
+// Stall speed efektif: kargo berat menaikkan stall speed (0,04 kt per kg,
+// maks +18 kt) dan flaps menurunkannya 14%. Rute kargo terasa berbeda:
+// pilot harus menjaga speed lebih tinggi saat final.
+export function effectiveStallSpeed(state, aircraft) {
+  const cargoPenalty = Math.min(18, (state.cargoKg || 0) * 0.04);
+  return Math.round((aircraft.stallSpeed + cargoPenalty) * (state.flaps ? 0.86 : 1) * 10) / 10;
 }
 
 // Satu langkah fisika. input: {throttleDelta, pitch, roll, boost, flaps}
@@ -33,13 +46,17 @@ export function stepFlight(state, input, aircraft, weather, dt) {
   state.boost = !!input.boost && state.fuel > 0;
   if (typeof input.flaps === "boolean") state.flaps = input.flaps;
 
-  const stallSpeed = aircraft.stallSpeed * (state.flaps ? 0.86 : 1);
+  const stallSpeed = effectiveStallSpeed(state, aircraft);
   const wantsPitch = clamp(input.pitch || 0, -1, 1);
+  const wasStalling = state.stalling;
   state.stalling = state.airborne && state.speed < stallSpeed && wantsPitch > 0.2;
+  if (state.stalling && !wasStalling) state.stallEvents++;
   state.pitch = state.stalling ? -0.35 : wantsPitch;
 
   // Kecepatan: menuju target throttle, menanjak menguras, flaps menambah drag.
-  let targetSpeed = 34 + state.throttle * (aircraft.maxSpeed - 34);
+  // Kargo berat + mesin batuk (thrustMult rute darurat) menurunkan target.
+  let targetSpeed = 34 + state.throttle * (aircraft.maxSpeed - 34) * (state.thrustMult || 1);
+  targetSpeed -= Math.min(14, (state.cargoKg || 0) * 0.03);
   if (state.boost) targetSpeed += 42;
   if (state.flaps) targetSpeed *= 0.82;
   targetSpeed -= state.pitch * 26;
@@ -55,12 +72,20 @@ export function stepFlight(state, input, aircraft, weather, dt) {
   const storm = stormAt(weather.storms, state.x, state.y);
   let roll = clamp(input.roll || 0, -1, 1);
   if (storm) roll = clamp(roll + turbulenceRoll(state.time), -1, 1);
+  // Gust crosswind event: dorongan menyamping + gangguan roll sesaat.
+  const gust = gustVector(weather.routeId || "rute-07", state.time, state.heading);
+  state.gustActive = gust.active && state.airborne;
+  state.gustKt = state.gustActive ? gust.kt : 0;
+  state.gustSide = state.gustActive ? gust.side : 0;
+  if (state.gustActive) roll = clamp(roll + gust.side * 0.16, -1, 1);
   state.roll = roll;
   const turnAuthority = clamp(state.speed / 120, 0.3, 1.15);
   state.heading = normalizeHeading(state.heading + roll * aircraft.agility * turnAuthority * dt);
 
   // Naik/turun: pitch x lift; stall menjatuhkan hidung; flaps menambah lift.
-  const lift = clamp(state.speed / 130, 0.25, 1.2) * (state.flaps ? 1.3 : 1);
+  // Kargo berat mengurangi lift efektif (climb lebih lambat, sink lebih cepat).
+  const cargoLift = 1 - Math.min(0.22, (state.cargoKg || 0) * 0.0005);
+  const lift = clamp(state.speed / 130, 0.25, 1.2) * (state.flaps ? 1.3 : 1) * cargoLift;
   if (!state.airborne) {
     state.climbRate = 0;
     if (state.speed > stallSpeed * 1.08 && state.pitch > 0.12) {
@@ -75,17 +100,20 @@ export function stepFlight(state, input, aircraft, weather, dt) {
   }
   state.altitude = clamp(state.altitude + state.climbRate * dt, 0, MAX_ALTITUDE);
 
-  // Gerak dunia + dorongan angin.
+  // Gerak dunia + dorongan angin + dorongan gust menyamping.
   const rad = state.heading * Math.PI / 180;
   const v = state.speed * SPEED_TO_WORLD;
   const wind = windVector(weather.wind, state.time);
-  state.x += (Math.sin(rad) * v + wind.x) * dt;
-  state.y += (-Math.cos(rad) * v + wind.y) * dt;
+  state.x += (Math.sin(rad) * v + wind.x + (state.gustActive ? gust.x : 0)) * dt;
+  state.y += (-Math.cos(rad) * v + wind.y + (state.gustActive ? gust.y : 0)) * dt;
   state.x = clamp(state.x, 60, 7940);
   state.y = clamp(state.y, 60, 7940);
 
   // Bahan bakar: throttle kuadrat + boost boros, dihemat fuelEff pesawat.
-  const burn = (0.08 + state.throttle * state.throttle * 0.34 + (state.boost ? 0.85 : 0)) / aircraft.fuelEff;
+  // Kargo berat membakar lebih banyak; rute darurat memakai fuelBurnMult.
+  const cargoBurn = 1 + Math.min(0.35, (state.cargoKg || 0) * 0.0008);
+  const burn = ((0.08 + state.throttle * state.throttle * 0.34 + (state.boost ? 0.85 : 0)) / aircraft.fuelEff)
+    * cargoBurn * (state.fuelBurnMult || 1);
   state.fuel = clamp(state.fuel - burn * dt, 0, 100);
 
   if (storm) state.damage = clamp(state.damage + STORM_DAMAGE_PER_SEC * dt, 0, 100);
@@ -125,7 +153,9 @@ export function autopilotInput(state, target, island, mode, aircraft) {
   const dist = Math.hypot(target.x - state.x, target.y - state.y);
   const desired = headingTo(state.x, state.y, target.x, target.y);
   const diff = angleDiff(desired, state.heading);
-  const roll = clamp(diff / 22, -1, 1);
+  // Koreksi gust: autopilot melawan dorongan menyamping seperti pilot.
+  const gustCorr = state.gustActive ? -(state.gustSide || 0) * 0.22 : 0;
+  const roll = clamp(diff / 22 + gustCorr, -1, 1);
 
   let targetAlt = target.altitude;
   let throttleDelta = 0;
@@ -183,7 +213,7 @@ export function autopilotInput(state, target, island, mode, aircraft) {
       const wantThrottle = distTouch < 520 ? 0.32 : 0.46;
       throttleDelta = clamp((wantThrottle - state.throttle) * 2, -1, 1);
       const aimDiff = angleDiff(headingTo(state.x, state.y, aimX, aimY), state.heading);
-      const finalRoll = clamp(aimDiff / 13, -1, 1);
+      const finalRoll = clamp(aimDiff / 13 + gustCorr, -1, 1);
       pitch = clamp((targetAlt - state.altitude) / 30, -1, 0.4);
       // Flare: sink target sebanding ketinggian, touchdown lembut.
       // Hanya dekat titik aim; di bawah glidepath lebih awal, pitch glide
