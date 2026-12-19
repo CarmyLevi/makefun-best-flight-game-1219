@@ -3,12 +3,16 @@
 // screenshots/ dari samping file ini ke /output, lalu menulis /output/dossier.json
 // dengan buildDossier dari vendor/makefun-game.ts (library kit, tidak diubah).
 // Game-nya sendiri file statis offline di game/ (canvas 2D, tanpa network).
+// Modul game terpisah per tugas: flight-model, missions-routes, render-sky,
+// hud-instruments, weather-wind, world-archipelago, aircraft-hangar.
 //
 // Mainkan lokal: `node serve.ts` lalu buka http://localhost:8080
 // Di luar grader, MAKEFUN_OUTPUT_DIR menggantikan /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 // Screenshot resmi di screenshots/ (1-cover, 2-title, 3-atlas, 4-landing)
 // dirender dari game ini sendiri lewat mode ?shot= di game/src/shots.js.
+// v2: 12 goal berlogika penuh, ghost race 3 rute, gust crosswind, kargo
+// berat menaikkan stall speed, grade letter S/A/B/C di verdict.
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
