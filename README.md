@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/best-flight-game-20261219-1200/CarmyLevi/makefun-best-flight-game-1219/rank.svg)](https://make.fun/bounty/best-flight-game-20261219-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
 [![reward](https://make.fun/badge/best-flight-game-20261219-1200/CarmyLevi/makefun-best-flight-game-1219/reward.svg)](https://make.fun/bounty/best-flight-game-20261219-1200?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
 
-**Flight game kurir udara di atas kepulauan senja · chase-view + cockpit · 12 pesawat bernama · 18 rute campaign 3 bab · 12 pola goal berlogika penuh (paket, slalom, rescue, recon, storm, malam, kargo berat, balap ghost, survei grid, lembah rendah, formasi, glide darurat) · duel rival ghost head-to-head · 3 kolom termal per rute dengan lift sungguhan · approach grade /600 (glidepath + alignment + sink) · gust crosswind + kargo menaikkan stall · Daily Route + Endless Sky · verdict skor menjumlah + grade letter S/A/B/C + replay log · Atlas Langit codex 18 rute + 12 pesawat + 10 landmark + kartu termal/approach/duel**
+**Flight game kurir udara di atas kepulauan senja · chase-view + cockpit · 12 pesawat bernama · 18 rute campaign 3 bab · 12 pola goal berlogika penuh (paket, slalom, rescue, recon, storm, malam, kargo berat, balap ghost, survei grid, lembah rendah, formasi, glide darurat) · duel rival ghost head-to-head · 3 kolom termal per rute dengan lift sungguhan · approach grade /600 (glidepath + alignment + sink) · peringatan terrain (TERRAIN WARNING/CAUTION + clearance di depan) · medali verdict (Ring Sempurna, Sentuhan Emas, Terrain Aman) · gust crosswind + kargo menaikkan stall · Daily Route + Endless Sky · verdict skor menjumlah + grade letter S/A/B/C + replay log · Atlas Langit codex 18 rute + 12 pesawat + 10 landmark + kartu termal/approach/duel/terrain-medals**
 
 LANGIT SENJA adalah game terbang original: kamu kurir udara yang mengantar
 paket, obat, dan penumpang antar 10 pulau bernama (Awan, Kala, Sora, Mira,
@@ -42,6 +42,16 @@ fuel, countdown misi, skor berjalan, dan minimap ring/runway berikutnya.
 - **Duel rival ghost** — panel head-to-head di HUD: ring selesai + skor
   kamu vs rival + split detik. Menang duel (finish sebelum par rival)
   memberi bonus 300, split akhir di depan 150.
+- **Peringatan terrain** — GPWS sederhana gaya TAWS: clearance terrain
+  tertinggi di depan pesawat (look-ahead ±55 detik terbang, kubah bukit
+  pulau dengan koridor runway diratakan) ditampilkan sebagai chip
+  TERRAIN CAUTION/WARNING di HUD; menukik ke arah terrain menaikkan
+  caution menjadi warning, dan final approach tidak memicu alarm palsu.
+- **Medali verdict** — tiga medali terukur menjadi baris skor sungguhan
+  yang menjumlah ke total: Ring Sempurna +100 (semua ring tuntas),
+  Sentuhan Emas +100 (touchdown mulus sink ≤1,0 m/s), Terrain Aman +75
+  (detik TERRAIN WARNING enroute di bawah 4 detik). Crash tidak
+  mendapat medali.
 - **Landing grading + verdict** — touchdown dinilai dari sink rate,
   alignment runway, lateral, dan crosswind: mulus / keras / crash. Panel
   verdict membedah skor per baris (ring ×250, bonus waktu, sisa fuel,
@@ -95,6 +105,7 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 - `game/src/missions-routes.js` — 18 rute + 12 pola goal, ring/badai/termal deterministik, duel ghost, simulasi misi, verdict skor + replay.
 - `game/src/thermals.js` — kolom termal per rute: posisi deterministik, lift per posisi, bonus termal.
 - `game/src/approach-grade.js` — approach grade: glidepath RMS + alignment + sink menjumlah ke skor landing /600, indikator HUD final.
+- `game/src/terrain-warning.js` — peringatan terrain: tinggi kubah bukit pulau, clearance di depan sepanjang heading, level caution/warning, ambang medali Terrain Aman.
 - `game/src/aircraft-hangar.js` — 12 pesawat bernama + rating bar.
 - `game/src/weather-wind.js` — angin/gust, crosswind, sel badai, turbulensi.
 - `game/src/render-sky.js` — proyeksi pseudo-3D: langit senja, laut, pulau/runway, ring emas, badai, rival, pesawat chase, panel cockpit, peta.

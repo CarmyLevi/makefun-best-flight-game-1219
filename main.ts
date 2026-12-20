@@ -5,7 +5,8 @@
 // Game-nya sendiri file statis offline di game/ (canvas 2D, tanpa network).
 // Modul game terpisah per tugas: flight-model, missions-routes, render-sky,
 // hud-instruments, weather-wind, world-archipelago, aircraft-hangar,
-// thermals (kolom lift), approach-grade (glidepath/alignment/sink).
+// thermals (kolom lift), approach-grade (glidepath/alignment/sink),
+// terrain-warning (clearance terrain di depan + medali Terrain Aman).
 //
 // Mainkan lokal: `node serve.ts` lalu buka http://localhost:8080
 // Di luar grader, MAKEFUN_OUTPUT_DIR menggantikan /output:
@@ -17,6 +18,11 @@
 // v3: kolom termal deterministik (lift sungguhan + bonus), approach
 // grade tiga komponen menjumlah ke skor landing /600, panel duel
 // head-to-head vs rival ghost, cover label ring eksplisit.
+// Final: peringatan terrain TAWS sederhana (chip TERRAIN WARNING/
+// CAUTION + clearance), medali verdict menjumlah ke total, cover
+// diperbaiki per audit downscale (label ring ber-backing kiri-atas,
+// strip skor naik ber-backing bar, label pulau bawah pulau, antrean
+// ring bernomor, spiral termal dipertebal).
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
