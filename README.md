@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/best-flight-game-20261219-1200/CarmyLevi/makefun-best-flight-game-1219/rank.svg)](https://make.fun/bounty/best-flight-game-20261219-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
 [![reward](https://make.fun/badge/best-flight-game-20261219-1200/CarmyLevi/makefun-best-flight-game-1219/reward.svg)](https://make.fun/bounty/best-flight-game-20261219-1200?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
 
-**Flight game kurir udara di atas kepulauan senja · chase-view + cockpit · 12 pesawat bernama · 18 rute campaign 3 bab · 6 pola goal (antar paket, slalom ring emas, rescue laut, foto recon, storm run, landing presisi malam) · Daily Route seed tanggal + Endless Sky · fuel/damage/angin/stall nyata · landing grading mulus/keras/crash dengan verdict skor menjumlah + replay log · Atlas Langit codex 18 slip rute + 12 slip pesawat + 10 landmark**
+**Flight game kurir udara di atas kepulauan senja · chase-view + cockpit · 12 pesawat bernama · 18 rute campaign 3 bab · 12 pola goal berlogika penuh (paket, slalom, rescue, recon, storm, malam, kargo berat, balap ghost, survei grid, lembah rendah, formasi, glide darurat) · duel rival ghost head-to-head · 3 kolom termal per rute dengan lift sungguhan · approach grade /600 (glidepath + alignment + sink) · gust crosswind + kargo menaikkan stall · Daily Route + Endless Sky · verdict skor menjumlah + grade letter S/A/B/C + replay log · Atlas Langit codex 18 rute + 12 pesawat + 10 landmark + kartu termal/approach/duel**
 
 LANGIT SENJA adalah game terbang original: kamu kurir udara yang mengantar
 paket, obat, dan penumpang antar 10 pulau bernama (Awan, Kala, Sora, Mira,
@@ -31,11 +31,23 @@ fuel, countdown misi, skor berjalan, dan minimap ring/runway berikutnya.
   di laut (ring rendah), foto recon landmark, storm run lewat gerbang
   badai, landing presisi malam — dan 12 varian parameternya (angin, jarak,
   jumlah ring, cuaca). Plus **Daily Route** (seed tanggal) dan **Endless Sky**.
+- **Kolom termal** — 3 kolom udara naik deterministik per rute (lift
+  +2,4 s/d +4,6 m/s) menambah climb rate sungguhan; HUD menampilkan
+  "TERMAL +x.x m/s", kolom terlihat sebagai spiral cyan di dunia dan
+  minimap, detik di kolom menjadi bonus termal (maks 150) di verdict.
+- **Approach grade /600** — pendekatan akhir dinilai tiga komponen
+  terukur: deviasi glidepath RMS selama final, alignment runway, dan
+  sink rate touchdown (masing-masing maks 200). Jumlah ketiganya persis
+  skor landing; indikator approach langsung tampil di HUD saat final.
+- **Duel rival ghost** — panel head-to-head di HUD: ring selesai + skor
+  kamu vs rival + split detik. Menang duel (finish sebelum par rival)
+  memberi bonus 300, split akhir di depan 150.
 - **Landing grading + verdict** — touchdown dinilai dari sink rate,
   alignment runway, lateral, dan crosswind: mulus / keras / crash. Panel
   verdict membedah skor per baris (ring ×250, bonus waktu, sisa fuel,
-  touchdown lembut, bonus goal, penalti kerusakan) yang menjumlah persis ke
-  total, dengan replay log bernomor yang koheren untuk landing maupun crash.
+  tiga komponen approach, bonus goal/duel/termal, penalti kerusakan)
+  yang menjumlah persis ke total + grade letter S/A/B/C, dengan replay
+  log bernomor yang koheren untuk landing maupun crash.
 - **Atlas Langit (codex)** — 18 slip rute, 12 slip pesawat berating bar, dan
   10 landmark bernama (Menara Suar Kala, Kawah Senja Mira, Jembatan Akar
   Sora, dan lainnya).
@@ -80,7 +92,9 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
 - `game/src/flight-model.js` — model terbang: throttle/stall/overspeed/fuel/damage/flaps, grading landing, autopilot.
 - `game/src/world-archipelago.js` — 10 pulau, runway, 10 landmark, geometri heading/lateral.
-- `game/src/missions-routes.js` — 18 rute + 6 pola goal, ring & badai deterministik, simulasi misi, verdict skor + replay.
+- `game/src/missions-routes.js` — 18 rute + 12 pola goal, ring/badai/termal deterministik, duel ghost, simulasi misi, verdict skor + replay.
+- `game/src/thermals.js` — kolom termal per rute: posisi deterministik, lift per posisi, bonus termal.
+- `game/src/approach-grade.js` — approach grade: glidepath RMS + alignment + sink menjumlah ke skor landing /600, indikator HUD final.
 - `game/src/aircraft-hangar.js` — 12 pesawat bernama + rating bar.
 - `game/src/weather-wind.js` — angin/gust, crosswind, sel badai, turbulensi.
 - `game/src/render-sky.js` — proyeksi pseudo-3D: langit senja, laut, pulau/runway, ring emas, badai, rival, pesawat chase, panel cockpit, peta.
