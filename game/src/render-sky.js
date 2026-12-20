@@ -1,8 +1,11 @@
 // render-sky.js — gambar dunia LANGIT SENJA di canvas 1280x800: langit senja,
-// laut, pulau + runway, ring emas, sel badai, rival ghost balapan (posisi
-// ghost sungguhan dari pace par rute), pesawat chase-view dan panel cockpit.
-// Proyeksi pseudo-3D dari posisi dunia pesawat. Label cover diperbesar
-// (ring 34px, rival 24px, badai 26px) supaya terbaca di downscale 768x480.
+// laut, pulau + runway, ring emas (antrean ring masa depan bernomor),
+// sel badai, kolom termal, rival ghost balapan (posisi ghost sungguhan
+// dari pace par rute), pesawat chase-view dan panel cockpit.
+// Proyeksi pseudo-3D dari posisi dunia pesawat. Label cover final:
+// ring berikutnya di kiri-atas ring ber-backing gelap (tidak menimpa
+// pesawat), label pulau di bawah pulau jauh dari jalur rival, spiral
+// termal dipertebal — semua terbaca di downscale 768x480.
 
 import { ISLANDS, runwayEnds } from "./world-archipelago.js";
 import { clamp, hashSeed } from "./random.js";
@@ -134,16 +137,8 @@ function drawIsland(ctx, state, island, isDest, night) {
     ctx.beginPath(); ctx.arc(tx, ty, tr, 0, Math.PI * 2); ctx.fill();
   }
   drawRunway(ctx, state, island, isDest, night);
-  if (c.fwd < 3400 && w > 60) {
-    ctx.font = "800 24px 'Segoe UI', Arial, sans-serif";
-    ctx.textAlign = "center";
-    ctx.lineWidth = 5; ctx.strokeStyle = "rgba(10,10,20,0.8)";
-    const label = isDest ? island.name + " · RUNWAY" : island.name;
-    const labelX = isDest ? c.sx + w * 0.46 : c.sx;
-    ctx.strokeText(label, labelX, c.sy - h * 0.62 - 14);
-    ctx.fillStyle = isDest ? "#ffd166" : "#ffffff";
-    ctx.fillText(label, labelX, c.sy - h * 0.62 - 14);
-  }
+  // Label pulau digambar terpisah paling akhir (drawIslandLabels)
+  // supaya tidak tertutup rival, panah termal, atau HUD.
 }
 
 function drawRunway(ctx, state, island, isDest, night) {
@@ -193,15 +188,33 @@ function drawRing(ctx, state, ring, status, label) {
   const r = clamp(45 * p.scale, 7, 340);
   if (p.sx < -360 || p.sx > VIEW_W + 360 || p.sy < -200 || p.sy > VIEW_H + 200) return;
   const isNext = status === "next";
+  const isFuture = status === "future";
   ctx.save();
   if (isNext) { ctx.shadowColor = "#ffd166"; ctx.shadowBlur = 26; }
-  ctx.strokeStyle = status === "passed" ? "rgba(120,230,160,0.55)" : isNext ? "#ffd166" : "rgba(255,190,80,0.75)";
-  ctx.lineWidth = clamp(r * 0.15, 3, 22);
+  // Ring masa depan: opacity diturunkan supaya terbaca sebagai antrean
+  // ring di kejauhan, bukan coretan — nomor ring di badge kecil di
+  // puncak ring menegaskan urutannya.
+  ctx.strokeStyle = status === "passed" ? "rgba(120,230,160,0.55)" : isNext ? "#ffd166" : "rgba(255,190,80,0.42)";
+  ctx.lineWidth = clamp(r * (isFuture ? 0.1 : 0.15), 3, 22);
   ctx.beginPath(); ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2); ctx.stroke();
   ctx.shadowBlur = 0;
-  ctx.strokeStyle = "rgba(255,255,255,0.85)";
+  ctx.strokeStyle = isFuture ? "rgba(255,255,255,0.4)" : "rgba(255,255,255,0.85)";
   ctx.lineWidth = clamp(r * 0.045, 1.2, 6);
   ctx.beginPath(); ctx.arc(p.sx, p.sy, r * 0.86, 0, Math.PI * 2); ctx.stroke();
+  if (isFuture && r > 20) {
+    // Badge nomor di diagonal kanan-bawah ring: bebas dari chip
+    // peringatan HUD di atas dan panah termal di tengah.
+    const badgeR = clamp(r * 0.24, 11, 22);
+    const bx = p.sx + r * 0.72, by = p.sy + r * 0.72;
+    ctx.fillStyle = "rgba(10,12,24,0.88)";
+    ctx.beginPath(); ctx.arc(bx, by, badgeR, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "rgba(255,209,102,0.8)"; ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.font = "800 " + Math.round(badgeR * 1.05) + "px 'Segoe UI', Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#ffd166";
+    ctx.fillText(String(ring.index + 1), bx, by + badgeR * 0.38);
+  }
   if (ring.kind === "rescue") {
     ctx.fillStyle = "#ff6b6b";
     ctx.beginPath(); ctx.arc(p.sx, p.sy + r * 0.55, clamp(r * 0.12, 3, 16), 0, Math.PI * 2); ctx.fill();
@@ -224,15 +237,22 @@ function drawThermalColumn(ctx, state, col) {
   if (!base || base.sx < -420 || base.sx > VIEW_W + 420) return;
   const w = clamp(col.radius * base.scale * 1.05, 36, 460);
   ctx.save();
+  // Spiral kolom dipertebal + cincin ganda supaya kolom terbaca di
+  // downscale 768 (label TERMAL tidak diubah).
   for (let i = 0; i < 5; i++) {
     const p = project(state, col.x, col.y, 130 + i * 170);
     if (!p) continue;
     const rw = w * (1 - i * 0.1);
-    const alpha = 0.5 - i * 0.07;
+    const alpha = 0.78 - i * 0.1;
     ctx.strokeStyle = "rgba(125,211,252," + alpha + ")";
-    ctx.lineWidth = clamp(rw * 0.05, 2.5, 9);
+    ctx.lineWidth = clamp(rw * 0.085, 4, 15);
     ctx.beginPath();
     ctx.ellipse(p.sx, p.sy, rw, rw * 0.22, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(224,242,254," + (alpha * 0.55) + ")";
+    ctx.lineWidth = clamp(rw * 0.035, 2, 6);
+    ctx.beginPath();
+    ctx.ellipse(p.sx, p.sy, rw * 0.8, rw * 0.17, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
   // Panah naik di tengah kolom.
@@ -257,9 +277,12 @@ function drawThermalColumn(ctx, state, col) {
       ctx.textAlign = "center";
       ctx.lineWidth = 6; ctx.strokeStyle = "rgba(10,10,20,0.9)";
       const label = "TERMAL +" + col.lift.toFixed(1);
-      ctx.strokeText(label, top.sx, top.sy - 12);
+      // Label dijaga di celah antara bar HUD (berakhir y242) dan chip
+      // peringatan (mulai y292) supaya tidak tertutup keduanya.
+      const labelY = clamp(top.sy - 12, 268, 286);
+      ctx.strokeText(label, top.sx, labelY);
       ctx.fillStyle = "#7dd3fc";
-      ctx.fillText(label, top.sx, top.sy - 12);
+      ctx.fillText(label, top.sx, labelY);
     }
   }
   ctx.restore();
@@ -451,24 +474,32 @@ export function drawWorld(ctx, view) {
   // supaya tidak tertutup hidung pesawat saat menembus ring.
   drawNextRingLabel(ctx, state, mission);
   drawRivalLabel(ctx, rivalInfo);
-  drawDestLabel(ctx, state, mission);
+  drawIslandLabels(ctx, state, mission);
 }
 
-// Label pulau tujuan + RUNWAY digambar ulang paling akhir supaya tidak
-// tertutup pesawat rival/pemain di cover.
-function drawDestLabel(ctx, state, mission) {
-  const island = ISLANDS.find((i) => i.id === mission.route.to);
-  if (!island) return;
-  const p = islandScreenPoints(state, island);
-  if (!p || p.c.fwd >= 3400 || p.w <= 60) return;
+// Label semua pulau digambar paling akhir (di atas rival/panah termal)
+// di BAWAH pulau di atas laut terbuka, dengan penjagaan zona HUD:
+// tidak masuk minimap (1058..1266 x 556..760) dan tidak masuk banner
+// misi (296..984 x 632..772) yang digambar sesudah dunia.
+function drawIslandLabels(ctx, state, mission) {
   ctx.font = "800 24px 'Segoe UI', Arial, sans-serif";
   ctx.textAlign = "center";
-  ctx.lineWidth = 5; ctx.strokeStyle = "rgba(10,10,20,0.8)";
-  const label = island.name + " · RUNWAY";
-  const labelX = p.c.sx + p.w * 0.46;
-  ctx.strokeText(label, labelX, p.c.sy - p.h * 0.62 - 14);
-  ctx.fillStyle = "#ffd166";
-  ctx.fillText(label, labelX, p.c.sy - p.h * 0.62 - 14);
+  for (const island of ISLANDS) {
+    const p = islandScreenPoints(state, island);
+    if (!p || p.c.fwd >= 3400 || p.w <= 60) continue;
+    const isDest = island.id === mission.route.to;
+    const label = isDest ? island.name + " · RUNWAY" : island.name;
+    const textW = ctx.measureText(label).width;
+    let lx = p.c.sx + p.w * 0.28;
+    let ly = p.c.sy + p.h * 0.5 + 34;
+    if (ly > 548 && lx + textW / 2 > 1050) lx = 1050 - textW / 2;
+    if (ly > 624 && lx + textW / 2 > 254 && lx - textW / 2 < 1026) ly = 624;
+    lx = clamp(lx, textW / 2 + 10, VIEW_W - textW / 2 - 10);
+    ctx.lineWidth = 5; ctx.strokeStyle = "rgba(10,10,20,0.85)";
+    ctx.strokeText(label, lx, ly);
+    ctx.fillStyle = isDest ? "#ffd166" : "#ffffff";
+    ctx.fillText(label, lx, ly);
+  }
 }
 
 function drawNextRingLabel(ctx, state, mission) {
@@ -479,13 +510,26 @@ function drawNextRingLabel(ctx, state, mission) {
   const r = clamp(45 * p.scale, 7, 340);
   const label = "RING BERIKUTNYA " + (mission.nextRing + 1) + "/" + mission.rings.length;
   ctx.font = "800 30px 'Segoe UI', Arial, sans-serif";
+  // Label di KIRI-ATAS ring dengan backing gelap semi-transparan dan
+  // garis penunjuk ke ring — tidak lagi menimpa hidung pesawat yang
+  // sedang menembus ring di tengah frame.
+  const textW = ctx.measureText(label).width;
+  const boxW = textW + 28, boxH = 46;
+  const boxX = clamp(p.sx - r - boxW + 30, 16, VIEW_W - boxW - 16);
+  const boxY = clamp(p.sy - r - boxH - 88, 252, VIEW_H - boxH - 16);
+  ctx.fillStyle = "rgba(10,12,24,0.82)";
+  ctx.fillRect(boxX, boxY, boxW, boxH);
+  ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 2;
+  ctx.strokeRect(boxX, boxY, boxW, boxH);
+  // Garis penunjuk dari sudut kanan-bawah backing ke tepi ring.
+  ctx.strokeStyle = "rgba(255,209,102,0.85)"; ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(boxX + boxW - 6, boxY + boxH);
+  ctx.lineTo(p.sx - r * 0.55, p.sy - r * 0.72);
+  ctx.stroke();
   ctx.textAlign = "center";
-  ctx.lineWidth = 7; ctx.strokeStyle = "rgba(10,10,20,0.9)";
-  const lx = clamp(p.sx - r * 0.3, 230, VIEW_W - 230);
-  const ly = Math.max(268, p.sy - r - 16);
-  ctx.strokeText(label, lx, ly);
   ctx.fillStyle = "#ffd166";
-  ctx.fillText(label, lx, ly);
+  ctx.fillText(label, boxX + boxW / 2, boxY + 33);
 }
 
 function drawGauge(ctx, x, y, r, label, valueText, frac, color) {

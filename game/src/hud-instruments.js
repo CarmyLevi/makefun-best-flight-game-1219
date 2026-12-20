@@ -1,16 +1,19 @@
 // hud-instruments.js — HUD instrumen LANGIT SENJA: bar 5 kotak atas
-// (ALTITUDE/SPEED/HEADING/FUEL/WAKTU), panel throttle + indikator gust/
-// kargo/ghost split, banner misi + skor, minimap, peringatan, dan layar
-// title, Atlas Langit (codex terbaca kecil: nama rute + goal + par time),
-// serta verdict landing dengan grade letter S/A/B/C.
-// HUD selalu digambar terakhir (z-order atas); ukuran teks cover dinaikkan
-// (nilai 46px, banner 33/26px) supaya terbaca di downscale 768x480.
+// (ALTITUDE/SPEED/HEADING/FUEL/SKOR + chip WAKTU), panel throttle +
+// indikator gust/kargo/termal, panel DUEL head-to-head, chip peringatan
+// ber-backing (TERRAIN WARNING/CAUTION, gust, stall), banner misi +
+// strip skor ber-backing bar, minimap, dan layar title, Atlas Langit
+// (codex terbaca kecil + kartu termal/approach/duel/terrain-medals),
+// serta verdict landing dengan baris medali + grade letter S/A/B/C.
+// HUD selalu digambar terakhir (z-order atas); banner dinaikkan dari
+// tepi bawah supaya strip skor utuh di downscale 768x480.
 
 import { AIRCRAFT, aircraftRatings } from "./aircraft-hangar.js";
 import { ROUTES, CHAPTERS, GOAL_TYPES, runningScore, formatParTime, routeTags, duelState } from "./missions-routes.js";
 import { effectiveStallSpeed } from "./flight-model.js";
 import { approachLive, approachHudLabel } from "./approach-grade.js";
 import { thermalLabel } from "./thermals.js";
+import { terrainDisplayLabel } from "./terrain-warning.js";
 import { LANDMARKS, getIsland } from "./world-archipelago.js";
 import { drawArchipelagoMap, drawSkyBackdrop, VIEW_W, VIEW_H } from "./render-sky.js";
 import { clamp } from "./random.js";
@@ -128,19 +131,37 @@ export function drawDuelPanel(ctx, view) {
   text(ctx, "RIVAL ring " + duel.rivalRings + "/" + duel.totalRings + " · skor " + duel.rivalScore, x + 16, y + 98, 23, "#cfe0ff", "left", 800);
 }
 
+// Peringatan sebagai chip ber-backing di tengah frame (terbaca di
+// downscale): TERRAIN WARNING/CAUTION paling atas, lalu gust/stall/
+// overspeed/fuel/damage. Maksimum 3 chip supaya frame tidak ramai.
 export function drawWarnings(ctx, view) {
-  const { state } = view;
+  const { state, mission } = view;
   const msgs = [];
+  const terrainLabel = terrainDisplayLabel(state, mission);
+  if (terrainLabel) {
+    const isWarning = state.terrainLevel === "warning";
+    msgs.push({ t: "⚠ " + terrainLabel, c: isWarning ? "#ffffff" : "#ffd98a", fill: isWarning ? "rgba(120,18,18,0.92)" : "rgba(96,62,8,0.92)", border: isWarning ? "#ff6b6b" : "#ffb347" });
+  }
   if (state.gustActive) msgs.push({ t: "GUST " + Math.round(state.gustKt) + " kt! Koreksi roll " + (state.gustSide > 0 ? "ke kiri" : "ke kanan"), c: "#ffcf6b" });
-  if (state.stalling) msgs.push({ t: "STALL! Turunkan hidung, tambah throttle", c: "#ff5252" });
+  if (state.stalling) msgs.push({ t: "STALL! Turunkan hidung, tambah throttle", c: "#ff8a8a" });
   if (state.overspeed) msgs.push({ t: "OVERSPEED! Kurangi throttle", c: "#ffb347" });
   if (state.fuel < 18 && state.fuel > 0) msgs.push({ t: "BAHAN BAKAR RENDAH", c: "#ffb347" });
-  if (state.fuel <= 0) msgs.push({ t: "MESIN MATI — meluncur ke runway!", c: "#ff5252" });
-  if (state.damage > 55) msgs.push({ t: "KERUSAKAN BERAT " + Math.round(state.damage) + "%", c: "#ff6b6b" });
-  msgs.forEach((m, i) => {
+  if (state.fuel <= 0) msgs.push({ t: "MESIN MATI — meluncur ke runway!", c: "#ff8a8a" });
+  if (state.damage > 55) msgs.push({ t: "KERUSAKAN BERAT " + Math.round(state.damage) + "%", c: "#ff8a8a" });
+  msgs.slice(0, 3).forEach((m, i) => {
     const blink = state.stalling && Math.sin(state.time * 9) < -0.2;
-    if (blink && i === 0) return;
-    outlinedText(ctx, m.t, 660, 274 + i * 34, 25, m.c, "center");
+    if (blink && m.t.startsWith("STALL")) return;
+    ctx.font = "800 23px " + FONT;
+    const w = Math.min(740, ctx.measureText(m.t).width + 44);
+    // Chip di sisi kanan frame (di bawah panel DUEL) supaya tidak
+    // menimpa backing label RING BERIKUTNYA di kiri-atas ring.
+    const cx = 880;
+    const x = clamp(cx - w / 2, 16, VIEW_W - w - 16), y = 292 + i * 48, h = 40;
+    ctx.fillStyle = m.fill || "rgba(10,12,24,0.88)";
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = m.border || "#ffd166"; ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, w, h);
+    text(ctx, m.t, x + w / 2, y + 29, 23, m.c, "center", 800);
   });
 }
 
@@ -150,7 +171,7 @@ export function drawApproachIndicator(ctx, view) {
   const { state, mission } = view;
   if (!state.airborne || mission.nextRing < mission.rings.length) return;
   const live = approachLive(state, getIsland(mission.route.to));
-  const x = 340, y = 596, w = 600, h = 52;
+  const x = 340, y = 572, w = 600, h = 52;
   panel(ctx, x, y, w, h, "rgba(10,16,30,0.94)");
   const color = live.onGlide && live.aligned ? "#8be28b" : "#ffcf6b";
   text(ctx, approachHudLabel(live), x + w / 2, y + 35, 21, color, "center", 800);
@@ -171,7 +192,7 @@ export function objectiveText(view) {
     if (goal === "lembah") return "Objective: tetap di bawah plafon 430 m menuju " + dest;
     if (goal === "formasi") return "Objective: ikuti ghost leader rapat-rapat ke kapal karam";
     if (goal === "darurat") return "Objective: mesin batuk — meluncur hemat ke " + dest;
-    return "Objective: ring berikutnya " + (mission.nextRing + 1) + "/" + mission.rings.length + " · selesai " + mission.ringsPassed + " · mendarat di " + dest;
+    return "Objective: ring " + (mission.nextRing + 1) + "/" + mission.rings.length + " · mendarat di " + dest;
   }
   return "Objective: final approach — mendarat mulus di " + dest;
 }
@@ -179,7 +200,10 @@ export function objectiveText(view) {
 export function drawMissionBanner(ctx, view) {
   const { mission, state } = view;
   const v = hudValues(view);
-  const x = 296, y = 656, w = 688, h = 136;
+  // Banner dinaikkan dari tepi bawah (y 632, dasar 772) supaya strip
+  // skor tidak terpotong visual saat downscale; baris skor diberi
+  // backing bar emas tersendiri di dalam banner.
+  const x = 262, y = 632, w = 756, h = 140;
   panel(ctx, x, y, w, h, "rgba(10,12,22,0.92)");
   ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 3;
   ctx.strokeRect(x, y, w, h);
@@ -191,18 +215,22 @@ export function drawMissionBanner(ctx, view) {
   if (mission.ghost && mission.ghost.splitSec !== null) {
     scoreLine += mission.ghost.ahead ? " · GHOST " + mission.ghost.splitSec + "s" : " · GHOST +" + mission.ghost.splitSec + "s";
   }
-  text(ctx, scoreLine, x + w / 2, y + 114, 26, "#ffd166", "center", 800);
+  ctx.fillStyle = "rgba(255,209,102,0.13)";
+  ctx.fillRect(x + 18, y + 86, w - 36, 42);
+  ctx.strokeStyle = "rgba(255,209,102,0.65)"; ctx.lineWidth = 2;
+  ctx.strokeRect(x + 18, y + 86, w - 36, 42);
+  text(ctx, scoreLine, x + w / 2, y + 116, 25, "#ffd166", "center", 800);
 }
 
 export function drawMinimap(ctx, view) {
   const { state, mission } = view;
-  drawArchipelagoMap(ctx, 1058, 584, 208, 204, {
+  drawArchipelagoMap(ctx, 1058, 556, 208, 204, {
     mission,
     state,
     routeFrom: getIsland(mission.route.from),
     routeTo: getIsland(mission.route.to),
   });
-  outlinedText(ctx, "PETA", 1162, 612, 20, "#ffd166", "center");
+  outlinedText(ctx, "PETA", 1162, 584, 20, "#ffd166", "center");
 }
 
 export function drawFlightHud(ctx, view) {
@@ -332,20 +360,22 @@ export function drawAtlasScreen(ctx, view) {
     text(ctx, getIsland(lm.island).name, 992, y + 17, 13, "#9aa4c0", "left", 700);
   });
 
-  // Kartu sistem v3: termal, approach grade, duel — bukti depth codex.
+  // Kartu sistem: termal, approach grade, duel, terrain+medali — bukti
+  // depth codex. Empat kartu judul besar tetap terbaca di 768x480.
   const cards = [
-    { title: "TERMAL — 3 kolom/rute", lines: ["Lift +2.4 s/d +4.6 m/s di kolom cyan.", "Bonus termal maks 150 dari detik di kolom."], color: "#7dd3fc" },
-    { title: "APPROACH GRADE — /600", lines: ["Glidepath RMS + alignment + sink rate.", "Tiga komponen menjumlah persis ke landing."], color: "#8be28b" },
-    { title: "DUEL RIVAL — head-to-head", lines: ["Ring + skor + split detik vs ghost rival.", "Menang duel: bonus 300, split depan: 150."], color: "#ffd166" },
+    { title: "TERMAL +2.4–4.6", lines: ["3 kolom lift/rute, bonus maks 150.", "Detik di kolom jadi skor verdict."], color: "#7dd3fc" },
+    { title: "APPROACH /600", lines: ["Glidepath RMS + alignment + sink.", "Tiga komponen = skor landing persis."], color: "#8be28b" },
+    { title: "DUEL RIVAL", lines: ["Ring + skor + split detik vs ghost.", "Menang duel 300, split depan 150."], color: "#ffd166" },
+    { title: "TERRAIN · MEDALS", lines: ["TERRAIN WARNING: clearance di depan.", "Medali: Ring Sempurna +100 · Emas +100."], color: "#ffb347" },
   ];
   cards.forEach((card, i) => {
-    const x = 30 + i * 415, y = 606, w = 400, h = 104;
+    const x = 30 + i * 310, y = 606, w = 298, h = 104;
     panel(ctx, x, y, w, h, "rgba(14,18,34,0.95)");
-    text(ctx, card.title, x + 16, y + 34, 20, card.color, "left", 800);
-    text(ctx, card.lines[0], x + 16, y + 62, 15.5, "#ffffff", "left", 700);
-    text(ctx, card.lines[1], x + 16, y + 86, 15.5, "#cdd6f4", "left", 700);
+    text(ctx, card.title, x + 14, y + 34, 19, card.color, "left", 800);
+    text(ctx, card.lines[0], x + 14, y + 62, 14, "#ffffff", "left", 700);
+    text(ctx, card.lines[1], x + 14, y + 86, 14, "#cdd6f4", "left", 700);
   });
-  text(ctx, "DUEL = balap rival · KARGO = stall naik · GUST = embusan · TERMAL = lift kolom", 640, 736, 17, "#ffd98a", "center", 800);
+  text(ctx, "DUEL = balap rival · KARGO = stall naik · GUST = embusan · TERMAL = lift kolom · TERRAIN = clearance aman", 640, 736, 17, "#ffd98a", "center", 800);
   text(ctx, "Tekan A / Esc untuk kembali", 640, 762, 18, "#cdd6f4", "center", 800);
 }
 
@@ -364,23 +394,24 @@ function drawVerdictPanel(ctx, x, y, w, h, verdict, aircraftName) {
   ctx.beginPath(); ctx.arc(x + w - 52, y + 31, 27, 0, Math.PI * 2); ctx.fill();
   text(ctx, letter, x + w - 52, y + 43, 34, "#14102a", "center", 800);
   text(ctx, verdict.routeName + " · " + aircraftName + " · Par " + formatParTime(verdict.parTime || 0), x + w / 2, y + 90, 17, "#ffd98a", "center", 700);
-  let ry = y + 116;
+  let ry = y + 112;
   for (const row of verdict.rows) {
-    text(ctx, row.label, x + 24, ry, 19, "#cdd6f4", "left", 700);
-    text(ctx, String(row.value), x + w - 24, ry, 19, row.value < 0 ? "#ff6b6b" : "#ffffff", "right", 800);
-    ry += 24;
+    const isMedal = row.label.startsWith("Medali:");
+    text(ctx, (isMedal ? "★ " : "") + row.label, x + 24, ry, 17.5, isMedal ? "#ffd166" : "#cdd6f4", "left", isMedal ? 800 : 700);
+    text(ctx, String(row.value), x + w - 24, ry, 17.5, row.value < 0 ? "#ff6b6b" : isMedal ? "#ffd166" : "#ffffff", "right", 800);
+    ry += 21;
   }
   ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(x + 24, ry - 17); ctx.lineTo(x + w - 24, ry - 17); ctx.stroke();
-  text(ctx, "TOTAL · GRADE " + letter, x + 24, ry + 9, 26, "#ffd166", "left", 800);
-  text(ctx, String(verdict.total), x + w - 24, ry + 9, 32, "#ffd166", "right", 800);
-  ry += 36;
+  ctx.beginPath(); ctx.moveTo(x + 24, ry - 15); ctx.lineTo(x + w - 24, ry - 15); ctx.stroke();
+  text(ctx, "TOTAL · GRADE " + letter, x + 24, ry + 8, 26, "#ffd166", "left", 800);
+  text(ctx, String(verdict.total), x + w - 24, ry + 8, 32, "#ffd166", "right", 800);
+  ry += 34;
   text(ctx, "REPLAY PENERBANGAN", x + 24, ry, 16, "#ffd166", "left", 800);
-  ry += 22;
-  const shownLog = verdict.log.length <= 9 ? verdict.log : [...verdict.log.slice(0, 8), verdict.log[verdict.log.length - 1]];
+  ry += 20;
+  const shownLog = verdict.log.length <= 11 ? verdict.log : [...verdict.log.slice(0, 10), verdict.log[verdict.log.length - 1]];
   shownLog.forEach((line, i) => {
-    text(ctx, (i + 1) + ". " + line, x + 24, ry, 14.5, "#e8ecf8", "left", 600);
-    ry += 19;
+    text(ctx, (i + 1) + ". " + line, x + 24, ry, 13.5, "#e8ecf8", "left", 600);
+    ry += 17;
   });
 }
 
@@ -388,10 +419,10 @@ export function drawVerdictScreen(ctx, view) {
   drawSkyBackdrop(ctx, view.night);
   outlinedText(ctx, "HASIL PENERBANGAN", 640, 76, 50, "#ffd98a", "center");
   if (view.verdictPair) {
-    drawVerdictPanel(ctx, 36, 104, 592, 600, view.verdictPair.good, view.aircraft.name);
-    drawVerdictPanel(ctx, 652, 104, 592, 600, view.verdictPair.bad, view.aircraft.name);
+    drawVerdictPanel(ctx, 36, 96, 592, 648, view.verdictPair.good, view.aircraft.name);
+    drawVerdictPanel(ctx, 652, 96, 592, 648, view.verdictPair.bad, view.aircraft.name);
   } else {
-    drawVerdictPanel(ctx, 344, 104, 592, 600, view.verdict, view.aircraft.name);
+    drawVerdictPanel(ctx, 344, 96, 592, 648, view.verdict, view.aircraft.name);
   }
-  text(ctx, "Enter: terbang lagi · A: Atlas Langit · Esc: menu utama", 640, 756, 20, "#cdd6f4", "center", 800);
+  text(ctx, "Enter: terbang lagi · A: Atlas Langit · Esc: menu utama", 640, 772, 20, "#cdd6f4", "center", 800);
 }

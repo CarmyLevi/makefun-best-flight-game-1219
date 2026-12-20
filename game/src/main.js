@@ -3,6 +3,10 @@
 // dan mode shot deterministik untuk screenshot resmi (?shot=...&seed=N).
 // v3: kolom termal memberi lift sungguhan, approach grade tiga komponen,
 // panel duel head-to-head vs rival ghost di HUD.
+// Final: peringatan terrain (clearance di depan, chip TERRAIN WARNING/
+// CAUTION), medali verdict (Ring Sempurna, Sentuhan Emas, Terrain Aman),
+// cover diperbaiki untuk downscale (label ring ber-backing, strip skor
+// naik ber-backing bar, label pulau di bawah pulau, ring antrean bernomor).
 
 import { AIRCRAFT, getAircraft } from "./aircraft-hangar.js";
 import { ROUTES, getRoute, createMission, missionTarget, updateMission, computeVerdict, dailyRoute, sputterThrust } from "./missions-routes.js";
@@ -114,7 +118,7 @@ function startGame() {
       game.endlessLeg++;
     }
     game.screen = "verdict";
-    setStatus("Hasil: " + game.verdict.grade + ", total " + game.verdict.total);
+    setStatus("Hasil: " + game.verdict.grade + ", total " + game.verdict.total + (game.verdict.medals && game.verdict.medals.length ? ", medali " + game.verdict.medals.map((m) => m.name).join(", ") : ""));
   }
 
   function readInput(dt) {
@@ -160,7 +164,7 @@ function startGame() {
       game.lastPhotoCount = game.mission.photos;
       playPhoto();
     }
-    if (game.state.stalling) playStallBeep(game.state.time);
+    if (game.state.stalling || game.state.terrainLevel === "warning") playStallBeep(game.state.time);
     updateEngine(game.state.throttle, game.state.speed, game.state.airborne);
     const touched = game.wasAirborne && game.state.altitude <= 0.5 && game.state.climbRate <= 0 && game.state.time > 4;
     if (touched || game.state.crashed || game.state.time > route.timeLimit + 90) finishFlight();

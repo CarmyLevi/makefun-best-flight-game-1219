@@ -1,6 +1,7 @@
 // flight-model.js — model terbang LANGIT SENJA: throttle, pitch/roll,
 // stall (naik oleh berat kargo), overspeed, bahan bakar, damage, flaps,
-// dorongan gust crosswind, dan grading landing.
+// dorongan gust crosswind, peringatan terrain (clearance di depan), dan
+// grading landing.
 // Modul murni (tanpa DOM) supaya test Node dan autopilot bisa menerbangkan
 // pesawat sungguhan langkah demi langkah dengan hasil deterministik.
 
@@ -8,6 +9,7 @@ import { clamp, angleDiff, normalizeHeading } from "./random.js";
 import { headingTo, runwayLateral } from "./world-archipelago.js";
 import { windVector, crosswindKt, stormAt, turbulenceRoll, gustVector, STORM_DAMAGE_PER_SEC } from "./weather-wind.js";
 import { thermalAt } from "./thermals.js";
+import { terrainAhead } from "./terrain-warning.js";
 
 export const SPEED_TO_WORLD = 0.55; // knot -> unit dunia per detik
 export const MAX_ALTITUDE = 2600;
@@ -26,6 +28,7 @@ export function createFlightState(island, aircraft, cargoKg) {
     stallEvents: 0,
     gustActive: false, gustKt: 0, gustSide: 0,
     thermalActive: false, thermalLift: 0, thermalIndex: -1,
+    terrainLevel: null, terrainClearance: 9999, terrainIslandName: null,
     fuelBurnMult: 1, thrustMult: 1,
   };
 }
@@ -117,6 +120,14 @@ export function stepFlight(state, input, aircraft, weather, dt) {
   state.y += (-Math.cos(rad) * v + wind.y + (state.gustActive ? gust.y : 0)) * dt;
   state.x = clamp(state.x, 60, 7940);
   state.y = clamp(state.y, 60, 7940);
+
+  // Peringatan terrain (GPWS sederhana): clearance terrain tertinggi di
+  // depan sepanjang heading; level caution/warning dibaca HUD dan misi
+  // (detik warning enroute menentukan medali Terrain Aman).
+  const terrain = terrainAhead(state);
+  state.terrainLevel = terrain.level;
+  state.terrainClearance = terrain.clearance;
+  state.terrainIslandName = terrain.island ? terrain.island.name : null;
 
   // Bahan bakar: throttle kuadrat + boost boros, dihemat fuelEff pesawat.
   // Kargo berat membakar lebih banyak; rute darurat memakai fuelBurnMult.

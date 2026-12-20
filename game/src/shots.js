@@ -1,8 +1,9 @@
 // shots.js — staging screenshot resmi LANGIT SENJA lewat engine asli:
 // autopilot menerbangkan pesawat sungguhan sampai state cover (mid-flight
-// menembus ring emas, gust crosswind aktif, kargo 180 kg, split ghost
-// rival tampil), lalu verdict dihitung dari dua simulasi nyata
-// (landing mulus Rute 07 dan crash Rute 13 mode reckless).
+// menembus ring emas, gust crosswind + termal + peringatan terrain
+// aktif, kargo 180 kg, split ghost rival tampil), lalu verdict dihitung
+// dari dua simulasi nyata (landing mulus Rute 07 ber-medali dan crash
+// Rute 13 mode reckless tanpa medali).
 
 import { getAircraft } from "./aircraft-hangar.js";
 import { getRoute, createMission, missionTarget, updateMission, simulateMission, ghostPosition } from "./missions-routes.js";
@@ -65,9 +66,12 @@ export function stageCoverState() {
       const gp = ghostPosition(mission, state.time);
       const hRad = state.heading * Math.PI / 180;
       const ghostFwd = (gp.x - state.x) * Math.sin(hRad) + (gp.y - state.y) * -Math.cos(hRad);
-      // Cover v3: gust + termal aktif bersamaan, rival di depan, ring
-      // mengelilingi pesawat — bukti gust+kargo+ghost+termal satu frame.
-      if (state.gustActive && state.gustKt >= 8 && state.thermalActive && ghostFwd > 240 && d > 240 && d < 580 && altDiff < 85) { coverReady = true; break; }
+      // Cover final: gust + termal + peringatan terrain aktif bersamaan,
+      // rival di depan, ring mengelilingi pesawat — bukti gust+kargo+
+      // ghost+termal+terrain satu frame. Warning lebih diutamakan
+      // daripada caution; fallback lama dipertahankan di bawahnya.
+      if (state.gustActive && state.gustKt >= 8 && state.thermalActive && state.terrainLevel === "warning" && ghostFwd > 240 && d > 240 && d < 580 && altDiff < 85) { coverReady = true; break; }
+      if (state.gustActive && state.gustKt >= 8 && state.thermalActive && state.terrainLevel && ghostFwd > 240 && d > 240 && d < 580 && altDiff < 85) { coverReady = true; break; }
       if (state.gustActive && state.thermalActive && ghostFwd > 200 && d > 200 && d < 520 && altDiff < 75) { coverReady = true; break; }
       if (state.gustActive && state.gustKt >= 8 && ghostFwd > 200 && d > 200 && d < 520 && altDiff < 80 && state.time > 106) { coverReady = true; break; }
     }

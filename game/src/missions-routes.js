@@ -2,7 +2,8 @@
 // 12 pola goal berlogika penuh (paket, slalom, rescue, recon, storm, malam,
 // kargo berat, balap ghost, survei grid, lembah rendah, formasi, glide
 // darurat) dan 6 varian parameternya, plus ghost race di 3 rute, simulasi
-// misi, dan verdict skor dengan grade letter S/A/B/C.
+// misi, peringatan terrain enroute, medali verdict (Ring Sempurna,
+// Sentuhan Emas, Terrain Aman), dan verdict skor dengan grade S/A/B/C.
 // Modul murni: simulasi yang sama dipakai game, screenshot, dan test.
 
 import { getIsland, headingTo } from "./world-archipelago.js";
@@ -10,6 +11,7 @@ import { createFlightState, stepFlight, gradeLanding, autopilotInput, effectiveS
 import { createRng, clamp, hashSeed } from "./random.js";
 import { buildThermals, thermalBonus } from "./thermals.js";
 import { createApproachTrack, sampleApproach, approachRms, gradeApproach, approachReplayLine } from "./approach-grade.js";
+import { TERRAIN_MEDAL_MAX_WARN_SEC } from "./terrain-warning.js";
 
 export const GOAL_TYPES = {
   paket: { name: "Antar Paket", desc: "Bawa paket utuh, mendarat dengan damage rendah." },
@@ -191,6 +193,12 @@ export function createMission(route) {
     formationSec: 0,
     gustHits: 0,
     wasGust: false,
+    // Peringatan terrain: detik level warning/caution selama enroute
+    // (final approach tidak dihitung) + clearance terendah tercatat.
+    terrainWarnSec: 0,
+    terrainCautionSec: 0,
+    wasTerrainWarning: false,
+    terrainMinClearance: 9999,
   };
 }
 
@@ -251,6 +259,34 @@ export function updateMission(mission, state, dt) {
       mission.events.push("Gust crosswind " + Math.round(mission.gustPeakKt) + " kt mendorong pesawat " + (mission.gustPeakSide > 0 ? "ke kanan" : "ke kiri"));
     }
     mission.gustPeakKt = 0;
+  }
+
+  // Peringatan terrain: akumulasi detik warning/caution selama enroute
+  // (ring belum habis; final approach menurun ke runway tidak dihitung).
+  // Event replay sekali per episode warning dengan clearance terendah
+  // episode itu, ditulis saat episode berakhir.
+  const onFinal = mission.nextRing >= mission.rings.length;
+  if (state.airborne && !onFinal && state.terrainLevel) {
+    if (state.terrainClearance < mission.terrainMinClearance) mission.terrainMinClearance = state.terrainClearance;
+    if (state.terrainLevel === "warning") {
+      mission.terrainWarnSec += step;
+      if (!mission.wasTerrainWarning) {
+        mission.wasTerrainWarning = true;
+        mission.terrainEpisodeMin = state.terrainClearance;
+        mission.terrainEpisodeIsland = state.terrainIslandName;
+      } else if (state.terrainClearance < mission.terrainEpisodeMin) {
+        mission.terrainEpisodeMin = state.terrainClearance;
+      }
+    } else {
+      mission.terrainCautionSec += step;
+      if (mission.wasTerrainWarning) {
+        mission.wasTerrainWarning = false;
+        mission.events.push("Peringatan terrain: clearance " + mission.terrainEpisodeMin + " m di depan " + (mission.terrainEpisodeIsland || "terrain"));
+      }
+    }
+  } else if (mission.wasTerrainWarning) {
+    mission.wasTerrainWarning = false;
+    mission.events.push("Peringatan terrain: clearance " + mission.terrainEpisodeMin + " m di depan " + (mission.terrainEpisodeIsland || "terrain"));
   }
 
   // Lembah Rendah: detik di atas plafon mengurangi bonus lembah.
@@ -357,12 +393,25 @@ export function duelBonus(mission, state, crashed) {
   return 0;
 }
 
+// Medali verdict: tiga pencapaian terukur yang menjadi baris skor
+// sungguhan (ikut menjumlah ke total, bukan dekorasi). Crash tidak
+// mendapat medali. Maksimum 275 poin masuk maxRouteScore.
+export const MEDAL_MAX_TOTAL = 275;
+export function missionMedals(mission, state, crashed) {
+  if (crashed) return [];
+  const medals = [];
+  if (mission.ringsPassed === mission.rings.length) medals.push({ name: "Ring Sempurna", value: 100 });
+  if (mission.landing && mission.landing.grade === "mulus" && mission.landing.sink <= 1.0) medals.push({ name: "Sentuhan Emas", value: 100 });
+  if (mission.terrainWarnSec < TERRAIN_MEDAL_MAX_WARN_SEC) medals.push({ name: "Terrain Aman", value: 75 });
+  return medals;
+}
+
 // Skor maksimum realistis rute (untuk grade letter): ring + waktu par +
 // bahan bakar penuh + approach sempurna 600 + bonus goal maksimum +
-// bonus termal 150 + bonus duel 300 di rute ghost.
+// bonus termal 150 + bonus duel 300 di rute ghost + medali 275.
 export function maxRouteScore(route) {
   const goalMax = { paket: 300, slalom: 300, rescue: 350, recon: 360, storm: 300, malam: 350, kargo: 380, balap: 400, survei: 390, lembah: 340, formasi: 350, darurat: 360 }[route.goal] || 300;
-  return route.rings * 250 + 800 + 600 + 600 + goalMax + 150 + (route.ghost ? 300 : 0);
+  return route.rings * 250 + 800 + 600 + 600 + goalMax + 150 + (route.ghost ? 300 : 0) + MEDAL_MAX_TOTAL;
 }
 
 // Grade letter S/A/B/C dari rasio total terhadap skor maksimum rute.
@@ -418,6 +467,9 @@ export function computeVerdict(mission, state) {
     rows.push({ label: db === 300 ? "Bonus duel — menang vs rival" : db === 150 ? "Bonus duel — split di depan" : "Bonus duel rival", value: db });
   }
   rows.push({ label: "Bonus termal " + Math.round(mission.thermalSec) + " dtk di kolom", value: crashed ? 0 : thermalBonus(mission.thermalSec) });
+  // Medali: baris skor per medali yang diraih (menjumlah ke total).
+  const medals = missionMedals(mission, state, crashed);
+  for (const medal of medals) rows.push({ label: "Medali: " + medal.name, value: medal.value });
   rows.push({ label: "Penalti kerusakan", value: -Math.round(state.damage) * 7 });
   const total = rows.reduce((sum, r) => sum + r.value, 0);
   const gradeLetter = gradeLetterFor(total, route, crashed, grade);
@@ -442,8 +494,9 @@ export function computeVerdict(mission, state) {
     log.push("Pesawat kehilangan daya angkat sebelum mencapai landasan");
     log.push("Bangkai pesawat ditemukan di perairan dangkal dekat pulau");
   }
+  if (medals.length) log.push("Medali diraih: " + medals.map((m) => m.name).join(", "));
   log.push("Grade akhir " + gradeLetter + " (par " + formatParTime(route.parTime) + ")");
-  return { rows, total, log, grade, crashed, routeName: route.name, gradeLetter, parTime: route.parTime, approach, duel: duelState(mission, state), thermalSec: Math.round(mission.thermalSec) };
+  return { rows, total, log, grade, crashed, routeName: route.name, gradeLetter, parTime: route.parTime, approach, duel: duelState(mission, state), thermalSec: Math.round(mission.thermalSec), medals, terrainWarnSec: Math.round(mission.terrainWarnSec * 10) / 10 };
 }
 
 export function formatParTime(sec) {
