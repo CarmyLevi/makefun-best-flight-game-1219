@@ -8,6 +8,8 @@
 import { getIsland, headingTo } from "./world-archipelago.js";
 import { createFlightState, stepFlight, gradeLanding, autopilotInput, effectiveStallSpeed } from "./flight-model.js";
 import { createRng, clamp, hashSeed } from "./random.js";
+import { buildThermals, thermalBonus } from "./thermals.js";
+import { createApproachTrack, sampleApproach, approachRms, gradeApproach, approachReplayLine } from "./approach-grade.js";
 
 export const GOAL_TYPES = {
   paket: { name: "Antar Paket", desc: "Bawa paket utuh, mendarat dengan damage rendah." },
@@ -164,6 +166,13 @@ export function createMission(route) {
   return {
     route,
     rings,
+    thermals: buildThermals(route, rings),
+    approachTrack: createApproachTrack(),
+    approach: null,
+    thermalSec: 0,
+    thermalPeak: 0,
+    thermalHits: 0,
+    wasThermal: false,
     storms: buildStorms(route),
     nextRing: 0,
     ringsPassed: 0,
@@ -210,6 +219,23 @@ function recordGhostSplit(mission, state, ringIndex) {
 export function updateMission(mission, state, dt) {
   mission.elapsed = state.time;
   const step = dt || 0.1;
+  // Termal: akumulasi detik di kolom + event replay sekali per kolom
+  // dimasuki (lift puncak kolom itu), untuk bonus termal verdict.
+  if (state.thermalActive) {
+    mission.thermalSec += step;
+    if (state.thermalLift > mission.thermalPeak) mission.thermalPeak = state.thermalLift;
+    if (!mission.wasThermal) {
+      mission.wasThermal = true;
+      mission.thermalHits++;
+      mission.events.push("Termal +" + state.thermalLift.toFixed(1) + " m/s mengangkat pesawat di kolom " + (state.thermalIndex + 1));
+    }
+  } else {
+    mission.wasThermal = false;
+  }
+  // Approach: sampel deviasi glidepath selama final (ring habis).
+  if (state.airborne && mission.nextRing >= mission.rings.length) {
+    sampleApproach(mission.approachTrack, state, getIsland(mission.route.to));
+  }
   // Log gust sekali per event dengan kt puncak event itu: lacak puncak
   // selama gust aktif, tulis event replay saat gust berakhir.
   if (state.gustActive) {
@@ -296,15 +322,47 @@ export function runningScore(mission, state) {
   score += mission.surveyDone.size * 130;
   if (mission.ghost && mission.ghost.splitSec !== null && mission.ghost.ahead) score += 150;
   if (mission.route.goal === "formasi") score += Math.min(300, Math.round(mission.formationSec * 4));
+  score += thermalBonus(mission.thermalSec);
   score -= Math.round(state.damage) * 7;
   return Math.max(0, score);
 }
 
+// Duel head-to-head vs rival ghost: ring selesai + skor berjalan kedua
+// pihak + split detik. Rival menyelesaikan ring pada split par-nya;
+// skor rival = ring x 250 (+150 bila rival sedang di depan). Dipakai
+// panel DUEL di HUD cover dan bonus duel verdict.
+export function duelState(mission, state) {
+  if (!mission.ghost) return null;
+  const rivalRings = mission.ghost.splits.filter((t) => state.time >= t).length;
+  const split = mission.ghost.splitSec;
+  const playerAhead = split !== null && split < 0;
+  const rivalScore = rivalRings * 250 + (split !== null && split > 0 ? 150 : 0);
+  return {
+    playerRings: mission.ringsPassed,
+    rivalRings,
+    playerScore: runningScore(mission, state),
+    rivalScore,
+    splitSec: split,
+    playerAhead,
+    totalRings: mission.rings.length,
+  };
+}
+
+// Bonus duel verdict: finish sebelum par rival = 300, split akhir di
+// depan = 150, selain itu 0. Crash tidak mendapat bonus duel.
+export function duelBonus(mission, state, crashed) {
+  if (!mission.ghost || crashed) return 0;
+  if (state.time < mission.ghost.parFinish) return 300;
+  if (mission.ghost.splitSec !== null && mission.ghost.ahead) return 150;
+  return 0;
+}
+
 // Skor maksimum realistis rute (untuk grade letter): ring + waktu par +
-// bahan bakar penuh + touchdown mulus + bonus goal maksimum.
+// bahan bakar penuh + approach sempurna 600 + bonus goal maksimum +
+// bonus termal 150 + bonus duel 300 di rute ghost.
 export function maxRouteScore(route) {
   const goalMax = { paket: 300, slalom: 300, rescue: 350, recon: 360, storm: 300, malam: 350, kargo: 380, balap: 400, survei: 390, lembah: 340, formasi: 350, darurat: 360 }[route.goal] || 300;
-  return route.rings * 250 + 800 + 600 + 600 + goalMax;
+  return route.rings * 250 + 800 + 600 + 600 + goalMax + 150 + (route.ghost ? 300 : 0);
 }
 
 // Grade letter S/A/B/C dari rasio total terhadap skor maksimum rute.
@@ -329,7 +387,16 @@ export function computeVerdict(mission, state) {
   const timeBonus = crashed ? 0 : Math.min(800, Math.max(0, Math.round((route.timeLimit - state.time) * 4)));
   rows.push({ label: "Bonus waktu", value: timeBonus });
   rows.push({ label: "Sisa bahan bakar", value: Math.round(state.fuel) * (crashed ? 2 : 6) });
-  rows.push({ label: grade === "mulus" ? "Touchdown lembut" : grade === "keras" ? "Touchdown keras" : "Touchdown", value: grade === "mulus" ? 600 : grade === "keras" ? 220 : 0 });
+  // Approach grade: tiga komponen terukur (glidepath RMS, alignment,
+  // sink) yang jumlahnya persis skor landing (maks 600).
+  const approach = gradeApproach({
+    glideRms: approachRms(mission.approachTrack),
+    align: mission.landing ? mission.landing.align : 0,
+    sink: mission.landing ? mission.landing.sink : 0,
+    grade,
+  });
+  mission.approach = approach;
+  for (const row of approach.rows) rows.push(row);
   let goalBonus = 0, goalLabel = "Bonus goal";
   if (!crashed) {
     if (route.goal === "paket") { goalBonus = state.damage < 50 ? 300 : 120; goalLabel = "Paket utuh"; }
@@ -346,6 +413,11 @@ export function computeVerdict(mission, state) {
     if (route.goal === "darurat") { goalBonus = (state.fuel > 0 ? 200 : 0) + (grade === "mulus" ? 160 : 60); goalLabel = "Glide darurat hemat"; }
   }
   rows.push({ label: goalLabel, value: goalBonus });
+  if (mission.ghost) {
+    const db = duelBonus(mission, state, crashed);
+    rows.push({ label: db === 300 ? "Bonus duel — menang vs rival" : db === 150 ? "Bonus duel — split di depan" : "Bonus duel rival", value: db });
+  }
+  rows.push({ label: "Bonus termal " + Math.round(mission.thermalSec) + " dtk di kolom", value: crashed ? 0 : thermalBonus(mission.thermalSec) });
   rows.push({ label: "Penalti kerusakan", value: -Math.round(state.damage) * 7 });
   const total = rows.reduce((sum, r) => sum + r.value, 0);
   const gradeLetter = gradeLetterFor(total, route, crashed, grade);
@@ -356,11 +428,13 @@ export function computeVerdict(mission, state) {
   // diprioritaskan supaya baris touchdown + grade tidak pernah terpotong.
   const keyEvents = mission.events.filter((ev) => !ev.startsWith("Ring ") || ev.includes("/" + mission.rings.length));
   const ringEvents = mission.events.filter((ev) => ev.startsWith("Ring "));
-  const shownEvents = [...ringEvents.slice(0, 3), ...keyEvents.filter((ev) => !ev.startsWith("Ring ")).slice(-2)];
+  const thermalEvent = mission.events.find((ev) => ev.startsWith("Termal "));
+  const otherKey = keyEvents.filter((ev) => !ev.startsWith("Ring ") && ev !== thermalEvent).slice(-1);
+  const shownEvents = [...ringEvents.slice(0, 3), ...(thermalEvent ? [thermalEvent] : []), ...otherKey];
   for (const ev of shownEvents) log.push(ev);
   if (mission.landing) {
     log.push("Final approach " + getIsland(route.to).name + ", crosswind " + mission.landing.crosswind + " kt");
-    log.push("Touchdown: sink " + mission.landing.sink + " m/s, alignment " + mission.landing.align + " derajat");
+    log.push(approachReplayLine(approach));
     if (grade === "mulus") log.push("Pesawat berhenti rapi di landasan, paket diserahkan ke menara");
     else if (grade === "keras") log.push("Pesawat berhenti dengan roda bengkok, kru darat memeriksa badan");
     else log.push("Badan pesawat ringsek di ujung landasan, kru darat mengevakuasi kokpit");
@@ -369,7 +443,7 @@ export function computeVerdict(mission, state) {
     log.push("Bangkai pesawat ditemukan di perairan dangkal dekat pulau");
   }
   log.push("Grade akhir " + gradeLetter + " (par " + formatParTime(route.parTime) + ")");
-  return { rows, total, log, grade, crashed, routeName: route.name, gradeLetter, parTime: route.parTime };
+  return { rows, total, log, grade, crashed, routeName: route.name, gradeLetter, parTime: route.parTime, approach, duel: duelState(mission, state), thermalSec: Math.round(mission.thermalSec) };
 }
 
 export function formatParTime(sec) {
@@ -390,7 +464,7 @@ export function simulateMission(route, aircraft, mode) {
   state.aircraftName = aircraft.name;
   if (route.goal === "darurat") { state.fuel = 80; state.fuelBurnMult = 1.35; }
   const mission = createMission(route);
-  const weather = { wind: route.wind, storms: mission.storms, routeId: route.id };
+  const weather = { wind: route.wind, storms: mission.storms, routeId: route.id, thermals: mission.thermals };
   const dt = 0.1;
   let wasAirborne = false;
   for (let step = 0; step < 4200; step++) {
@@ -437,9 +511,9 @@ export function routeCatalogOk() {
 
 export function routeTags(route) {
   const tags = [];
-  if (route.ghost) tags.push("GHOST");
-  if ((route.cargoKg || 0) >= 300) tags.push("KARGO " + route.cargoKg + "kg");
-  else if ((route.cargoKg || 0) > 0) tags.push("KARGO " + route.cargoKg + "kg");
+  tags.push("TERMAL");
+  if (route.ghost) tags.push("DUEL");
+  if ((route.cargoKg || 0) > 0) tags.push("KARGO " + route.cargoKg);
   if (route.night) tags.push("MALAM");
   if (route.storms > 0) tags.push(route.storms + " BADAI");
   return tags;

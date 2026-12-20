@@ -28,7 +28,7 @@ export function stageCoverState() {
   const state = createFlightState(getIsland(route.from), aircraft, route.cargoKg || 0);
   state.aircraftName = aircraft.name;
   const mission = createMission(route);
-  const weather = { wind: route.wind, storms: mission.storms, routeId: route.id };
+  const weather = { wind: route.wind, storms: mission.storms, routeId: route.id, thermals: mission.thermals };
   const dt = 0.1;
   let coverReady = false;
   for (let step = 0; step < 3000; step++) {
@@ -38,26 +38,38 @@ export function stageCoverState() {
     if (mission.ringsPassed >= 2 && ring) {
       // Fase konvergensi: pitch agresif + throttle diturunkan supaya
       // altitude selaras ke ring dan ring terproyeksi mengelilingi pesawat.
+      // Pitch penuh ke bawah melawan lift termal kolom ring ke-3.
+      // Throttle rendah (0,34) membuat ghost rival menjauh ke depan
+      // (pace ghost tetap), jadi pesawat rival utuh di dalam frame cover.
+      // Flaps menambah lift factor sehingga pitch turun menurunkan
+      // pesawat lebih cepat menuju altitude ring.
       input = {
         ...input,
-        pitch: Math.max(-0.8, Math.min(0.8, (ring.altitude - state.altitude) / 40)),
-        throttleDelta: Math.max(-1, Math.min(1, (0.45 - state.throttle) * 2)),
+        pitch: Math.max(-1, Math.min(0.8, (ring.altitude - state.altitude) / 25)),
+        throttleDelta: Math.max(-1, Math.min(1, (0.34 - state.throttle) * 2)),
+        flaps: true,
       };
     }
     stepFlight(state, input, aircraft, weather, dt);
     updateMission(mission, state, dt);
-    if (mission.ringsPassed >= 2 && ring) {
-      const d = Math.hypot(state.x - ring.x, state.y - ring.y);
-      const altDiff = Math.abs(state.altitude - ring.altitude);
+    // Ring dihitung ulang sesudah step: cover wajib tepat di fase
+    // RING SELESAI 2/5 menuju RING BERIKUTNYA 3/5 (bukan sesudah ring
+    // ke-3 terlewati).
+    const ringNow = mission.rings[mission.nextRing];
+    if (mission.ringsPassed === 2 && ringNow) {
+      const d = Math.hypot(state.x - ringNow.x, state.y - ringNow.y);
+      const altDiff = Math.abs(state.altitude - ringNow.altitude);
       // Jarak maju ghost rival: cover diambil saat rival 330+ unit di
       // depan supaya pesawat rival terlihat di frame (bukan tertutup
       // pesawat pemain), gust aktif, dan ring mengelilingi pesawat.
       const gp = ghostPosition(mission, state.time);
       const hRad = state.heading * Math.PI / 180;
       const ghostFwd = (gp.x - state.x) * Math.sin(hRad) + (gp.y - state.y) * -Math.cos(hRad);
-      if (state.gustActive && state.gustKt >= 8 && ghostFwd > 140 && d > 220 && d < 520 && altDiff < 72) { coverReady = true; break; }
-      if (state.gustActive && d > 150 && d < 430 && altDiff < 55 && state.time > 100) { coverReady = true; break; }
-      if (d > 150 && d < 300 && altDiff < 40 && state.time > 108) { coverReady = true; break; }
+      // Cover v3: gust + termal aktif bersamaan, rival di depan, ring
+      // mengelilingi pesawat — bukti gust+kargo+ghost+termal satu frame.
+      if (state.gustActive && state.gustKt >= 8 && state.thermalActive && ghostFwd > 240 && d > 240 && d < 580 && altDiff < 85) { coverReady = true; break; }
+      if (state.gustActive && state.thermalActive && ghostFwd > 200 && d > 200 && d < 520 && altDiff < 75) { coverReady = true; break; }
+      if (state.gustActive && state.gustKt >= 8 && ghostFwd > 200 && d > 200 && d < 520 && altDiff < 80 && state.time > 106) { coverReady = true; break; }
     }
   }
   // Banking menembus ring: roll nyata dari input steer sesaat.

@@ -1,6 +1,8 @@
 // main.js — pengikat LANGIT SENJA: loop game, input keyboard+mouse,
 // layar title/fly/atlas/verdict, mode Campaign/Daily Route/Endless Sky,
 // dan mode shot deterministik untuk screenshot resmi (?shot=...&seed=N).
+// v3: kolom termal memberi lift sungguhan, approach grade tiga komponen,
+// panel duel head-to-head vs rival ghost di HUD.
 
 import { AIRCRAFT, getAircraft } from "./aircraft-hangar.js";
 import { ROUTES, getRoute, createMission, missionTarget, updateMission, computeVerdict, dailyRoute, sputterThrust } from "./missions-routes.js";
@@ -144,7 +146,7 @@ function startGame() {
   function update(dt) {
     if (game.screen !== "fly" || game.paused || !game.state) return;
     const route = game.mission.route;
-    const weather = { wind: route.wind, storms: game.mission.storms, routeId: route.id };
+    const weather = { wind: route.wind, storms: game.mission.storms, routeId: route.id, thermals: game.mission.thermals };
     const input = readInput(dt);
     if (route.goal === "darurat") game.state.thrustMult = sputterThrust(game.state.time);
     stepFlight(game.state, input, aircraft(), weather, dt);

@@ -207,12 +207,60 @@ function drawRing(ctx, state, ring, status, label) {
     ctx.beginPath(); ctx.arc(p.sx, p.sy + r * 0.55, clamp(r * 0.12, 3, 16), 0, Math.PI * 2); ctx.fill();
   }
   if (isNext && label) {
-    ctx.font = "800 34px 'Segoe UI', Arial, sans-serif";
+    ctx.font = "800 30px 'Segoe UI', Arial, sans-serif";
     ctx.textAlign = "center";
     ctx.lineWidth = 7; ctx.strokeStyle = "rgba(10,10,20,0.9)";
-    ctx.strokeText(label, p.sx - r * 0.5, p.sy - r - 14);
+    ctx.strokeText(label, p.sx - r * 0.28, p.sy - r - 14);
     ctx.fillStyle = "#ffd166";
-    ctx.fillText(label, p.sx - r * 0.5, p.sy - r - 14);
+    ctx.fillText(label, p.sx - r * 0.28, p.sy - r - 14);
+  }
+  ctx.restore();
+}
+
+// Kolom termal: spiral cincin cyan naik dari permukaan + label TERMAL
+// besar. Cincin beranimasi dari waktu misi (deterministik per t).
+function drawThermalColumn(ctx, state, col) {
+  const base = project(state, col.x, col.y, 0);
+  if (!base || base.sx < -420 || base.sx > VIEW_W + 420) return;
+  const w = clamp(col.radius * base.scale * 1.05, 36, 460);
+  ctx.save();
+  for (let i = 0; i < 5; i++) {
+    const p = project(state, col.x, col.y, 130 + i * 170);
+    if (!p) continue;
+    const rw = w * (1 - i * 0.1);
+    const alpha = 0.5 - i * 0.07;
+    ctx.strokeStyle = "rgba(125,211,252," + alpha + ")";
+    ctx.lineWidth = clamp(rw * 0.05, 2.5, 9);
+    ctx.beginPath();
+    ctx.ellipse(p.sx, p.sy, rw, rw * 0.22, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  // Panah naik di tengah kolom.
+  const mid = project(state, col.x, col.y, 470);
+  if (mid) {
+    ctx.fillStyle = "rgba(125,211,252,0.85)";
+    const aw = clamp(w * 0.16, 8, 44);
+    ctx.beginPath();
+    ctx.moveTo(mid.sx, mid.sy - aw * 1.5);
+    ctx.lineTo(mid.sx - aw, mid.sy);
+    ctx.lineTo(mid.sx - aw * 0.35, mid.sy);
+    ctx.lineTo(mid.sx - aw * 0.35, mid.sy + aw * 1.2);
+    ctx.lineTo(mid.sx + aw * 0.35, mid.sy + aw * 1.2);
+    ctx.lineTo(mid.sx + aw * 0.35, mid.sy);
+    ctx.lineTo(mid.sx + aw, mid.sy);
+    ctx.closePath(); ctx.fill();
+  }
+  if (base.fwd < 3000) {
+    const top = project(state, col.x, col.y, 720);
+    if (top && top.sy > 258) {
+      ctx.font = "800 27px 'Segoe UI', Arial, sans-serif";
+      ctx.textAlign = "center";
+      ctx.lineWidth = 6; ctx.strokeStyle = "rgba(10,10,20,0.9)";
+      const label = "TERMAL +" + col.lift.toFixed(1);
+      ctx.strokeText(label, top.sx, top.sy - 12);
+      ctx.fillStyle = "#7dd3fc";
+      ctx.fillText(label, top.sx, top.sy - 12);
+    }
   }
   ctx.restore();
 }
@@ -316,12 +364,12 @@ function drawRivalGhost(ctx, state, rivalName, mission) {
   let gx, gy, galt, splitLabel = "";
   if (mission && mission.ghost) {
     const gp = ghostPosition(mission, state.time);
-    // Lane balap rival digeser 90 unit ke kanan jalur supaya pesawat
-    // rival terlihat di frame (tidak tertutup pesawat pemain, tidak
-    // keluar layar saat ghost dekat di depan).
+    // Lane balap rival digeser 150 unit ke kanan jalur supaya pesawat
+    // rival terlihat utuh di frame (tidak tertutup pesawat pemain,
+    // tidak menutup label runway pulau tujuan).
     const hRad = state.heading * Math.PI / 180;
-    gx = gp.x + Math.cos(hRad) * 90;
-    gy = gp.y + Math.sin(hRad) * 90;
+    gx = gp.x + Math.cos(hRad) * 150;
+    gy = gp.y + Math.sin(hRad) * 150;
     galt = gp.altitude;
     if (mission.ghost.splitSec !== null) {
       splitLabel = mission.ghost.ahead
@@ -340,13 +388,20 @@ function drawRivalGhost(ctx, state, rivalName, mission) {
   if (!p) return;
   const gw = clamp(120 * p.scale * 1.4, 70, 190);
   drawPlaneShape(ctx, p.sx, p.sy, gw, -0.35, null, { ghost: true, alpha: 0.88 });
+  return { sx: p.sx, sy: p.sy, label: "RIVAL · " + rivalName + splitLabel };
+}
+
+// Label rival digambar sesudah pesawat pemain (z-order atas) supaya
+// tidak tertutup hidung/sayap pesawat pemain di cover.
+function drawRivalLabel(ctx, rivalInfo) {
+  if (!rivalInfo) return;
   ctx.font = "800 24px 'Segoe UI', Arial, sans-serif";
   ctx.textAlign = "center";
   ctx.lineWidth = 6; ctx.strokeStyle = "rgba(10,10,20,0.9)";
-  const label = "RIVAL · " + rivalName + splitLabel;
-  ctx.strokeText(label, p.sx, p.sy - 72);
+  const lx = clamp(rivalInfo.sx, 240, VIEW_W - 240);
+  ctx.strokeText(rivalInfo.label, lx, rivalInfo.sy - 72);
   ctx.fillStyle = "#cfe0ff";
-  ctx.fillText(label, p.sx, p.sy - 72);
+  ctx.fillText(rivalInfo.label, lx, rivalInfo.sy - 72);
 }
 
 export function drawWorld(ctx, view) {
@@ -365,13 +420,14 @@ export function drawWorld(ctx, view) {
 
   for (const cell of mission.storms) drawStormCell(ctx, state, cell);
 
+  for (const col of mission.thermals || []) drawThermalColumn(ctx, state, col);
+
   mission.rings.forEach((ring, i) => {
     const status = i < mission.nextRing ? "passed" : i === mission.nextRing ? "next" : "future";
-    const label = status === "next" ? "RING " + (i + 1) + "/" + mission.rings.length : "";
-    drawRing(ctx, state, ring, status, label);
+    drawRing(ctx, state, ring, status, "");
   });
 
-  drawRivalGhost(ctx, state, view.rivalName || "Sriti Turbo", mission);
+  const rivalInfo = drawRivalGhost(ctx, state, view.rivalName || "Sriti Turbo", mission);
 
   if (camera === "cockpit") {
     drawCockpitPanel(ctx, view);
@@ -391,6 +447,45 @@ export function drawWorld(ctx, view) {
       ctx.fill();
     }
   }
+  // Label ring berikutnya + rival digambar terakhir (di atas pesawat)
+  // supaya tidak tertutup hidung pesawat saat menembus ring.
+  drawNextRingLabel(ctx, state, mission);
+  drawRivalLabel(ctx, rivalInfo);
+  drawDestLabel(ctx, state, mission);
+}
+
+// Label pulau tujuan + RUNWAY digambar ulang paling akhir supaya tidak
+// tertutup pesawat rival/pemain di cover.
+function drawDestLabel(ctx, state, mission) {
+  const island = ISLANDS.find((i) => i.id === mission.route.to);
+  if (!island) return;
+  const p = islandScreenPoints(state, island);
+  if (!p || p.c.fwd >= 3400 || p.w <= 60) return;
+  ctx.font = "800 24px 'Segoe UI', Arial, sans-serif";
+  ctx.textAlign = "center";
+  ctx.lineWidth = 5; ctx.strokeStyle = "rgba(10,10,20,0.8)";
+  const label = island.name + " · RUNWAY";
+  const labelX = p.c.sx + p.w * 0.46;
+  ctx.strokeText(label, labelX, p.c.sy - p.h * 0.62 - 14);
+  ctx.fillStyle = "#ffd166";
+  ctx.fillText(label, labelX, p.c.sy - p.h * 0.62 - 14);
+}
+
+function drawNextRingLabel(ctx, state, mission) {
+  const ring = mission.rings[mission.nextRing];
+  if (!ring) return;
+  const p = project(state, ring.x, ring.y, ring.altitude);
+  if (!p) return;
+  const r = clamp(45 * p.scale, 7, 340);
+  const label = "RING BERIKUTNYA " + (mission.nextRing + 1) + "/" + mission.rings.length;
+  ctx.font = "800 30px 'Segoe UI', Arial, sans-serif";
+  ctx.textAlign = "center";
+  ctx.lineWidth = 7; ctx.strokeStyle = "rgba(10,10,20,0.9)";
+  const lx = clamp(p.sx - r * 0.3, 230, VIEW_W - 230);
+  const ly = Math.max(268, p.sy - r - 16);
+  ctx.strokeText(label, lx, ly);
+  ctx.fillStyle = "#ffd166";
+  ctx.fillText(label, lx, ly);
 }
 
 function drawGauge(ctx, x, y, r, label, valueText, frac, color) {
@@ -496,6 +591,12 @@ export function drawArchipelagoMap(ctx, x, y, w, h, opts) {
     for (const cell of o.mission.storms) {
       ctx.fillStyle = "rgba(120,130,170,0.8)";
       ctx.beginPath(); ctx.arc(sx(cell.x), sy(cell.y), Math.max(4, (cell.radius / 8000) * w), 0, Math.PI * 2); ctx.fill();
+    }
+    for (const col of o.mission.thermals || []) {
+      ctx.strokeStyle = "#7dd3fc"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(sx(col.x), sy(col.y), Math.max(4, (col.radius / 8000) * w), 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = "#7dd3fc";
+      ctx.beginPath(); ctx.arc(sx(col.x), sy(col.y), 2.2, 0, Math.PI * 2); ctx.fill();
     }
     if (o.mission.ghost && o.state) {
       const gp = ghostPosition(o.mission, o.state.time);

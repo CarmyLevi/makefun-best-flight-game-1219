@@ -7,6 +7,7 @@
 import { clamp, angleDiff, normalizeHeading } from "./random.js";
 import { headingTo, runwayLateral } from "./world-archipelago.js";
 import { windVector, crosswindKt, stormAt, turbulenceRoll, gustVector, STORM_DAMAGE_PER_SEC } from "./weather-wind.js";
+import { thermalAt } from "./thermals.js";
 
 export const SPEED_TO_WORLD = 0.55; // knot -> unit dunia per detik
 export const MAX_ALTITUDE = 2600;
@@ -24,6 +25,7 @@ export function createFlightState(island, aircraft, cargoKg) {
     cargoKg: cargoKg || 0,
     stallEvents: 0,
     gustActive: false, gustKt: 0, gustSide: 0,
+    thermalActive: false, thermalLift: 0, thermalIndex: -1,
     fuelBurnMult: 1, thrustMult: 1,
   };
 }
@@ -84,8 +86,15 @@ export function stepFlight(state, input, aircraft, weather, dt) {
 
   // Naik/turun: pitch x lift; stall menjatuhkan hidung; flaps menambah lift.
   // Kargo berat mengurangi lift efektif (climb lebih lambat, sink lebih cepat).
+  // Kolom termal menambah climb rate sungguhan saat pesawat di dalamnya
+  // (lift deterministik per posisi dari thermals.js) — pilot bisa
+  // menanjak hemat bahan bakar atau harus melawan lift saat descent.
   const cargoLift = 1 - Math.min(0.22, (state.cargoKg || 0) * 0.0005);
   const lift = clamp(state.speed / 130, 0.25, 1.2) * (state.flaps ? 1.3 : 1) * cargoLift;
+  const thermal = state.airborne ? thermalAt(weather.thermals || [], state.x, state.y, state.altitude) : { lift: 0, column: null };
+  state.thermalActive = !!thermal.column;
+  state.thermalLift = thermal.lift;
+  state.thermalIndex = thermal.column ? thermal.column.index : -1;
   if (!state.airborne) {
     state.climbRate = 0;
     if (state.speed > stallSpeed * 1.08 && state.pitch > 0.12) {
@@ -95,8 +104,8 @@ export function stepFlight(state, input, aircraft, weather, dt) {
   } else if (state.stalling) {
     state.climbRate = -9.5;
   } else {
-    state.climbRate = state.pitch * aircraft.climb * lift;
-    if (state.fuel <= 0) state.climbRate = Math.min(state.climbRate, -4);
+    state.climbRate = state.pitch * aircraft.climb * lift + thermal.lift;
+    if (state.fuel <= 0) state.climbRate = Math.min(state.climbRate, -4 + thermal.lift);
   }
   state.altitude = clamp(state.altitude + state.climbRate * dt, 0, MAX_ALTITUDE);
 
@@ -180,7 +189,19 @@ export function autopilotInput(state, target, island, mode, aircraft) {
     if (state.landingHeading === undefined) {
       const toCenter = headingTo(state.x, state.y, island.x, island.y);
       const optA = island.runwayHeading, optB = (island.runwayHeading + 180) % 360;
-      state.landingHeading = Math.abs(angleDiff(optA, toCenter)) <= Math.abs(angleDiff(optB, toCenter)) ? optA : optB;
+      let pick = Math.abs(angleDiff(optA, toCenter)) <= Math.abs(angleDiff(optB, toCenter)) ? optA : optB;
+      // Approach fix 1500 unit sebelum threshold harus di dalam peta
+      // 8000x8000; bila arah pilihan fix-nya di luar peta (pulau tepi
+      // seperti Sinta di y=800), pakai arah sebaliknya supaya final
+      // tidak mentok di tepi dunia.
+      const fixOf = (h) => {
+        const r = h * Math.PI / 180;
+        return { x: island.x - Math.sin(r) * 1500, y: island.y + Math.cos(r) * 1500 };
+      };
+      const fixPick = fixOf(pick);
+      const fixInMap = fixPick.x > 150 && fixPick.x < 7850 && fixPick.y > 150 && fixPick.y < 7850;
+      if (!fixInMap) pick = pick === optA ? optB : optA;
+      state.landingHeading = pick;
     }
     const landHeading = state.landingHeading;
     const lr = landHeading * Math.PI / 180;

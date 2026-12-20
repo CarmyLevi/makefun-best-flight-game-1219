@@ -7,8 +7,10 @@
 // (nilai 46px, banner 33/26px) supaya terbaca di downscale 768x480.
 
 import { AIRCRAFT, aircraftRatings } from "./aircraft-hangar.js";
-import { ROUTES, CHAPTERS, GOAL_TYPES, runningScore, formatParTime, routeTags } from "./missions-routes.js";
+import { ROUTES, CHAPTERS, GOAL_TYPES, runningScore, formatParTime, routeTags, duelState } from "./missions-routes.js";
 import { effectiveStallSpeed } from "./flight-model.js";
+import { approachLive, approachHudLabel } from "./approach-grade.js";
+import { thermalLabel } from "./thermals.js";
 import { LANDMARKS, getIsland } from "./world-archipelago.js";
 import { drawArchipelagoMap, drawSkyBackdrop, VIEW_W, VIEW_H } from "./render-sky.js";
 import { clamp } from "./random.js";
@@ -59,19 +61,20 @@ export function hudValues(view) {
 
 export function drawHudTopBar(ctx, view) {
   const v = hudValues(view);
+  // 5 kotak besar: ALTITUDE / SPEED / HEADING / FUEL / SKOR.
+  // Countdown tampil sebagai chip WAKTU besar di baris kedua.
   const boxes = [
     { label: "ALTITUDE", value: v.altitude + " m" },
     { label: "SPEED", value: v.speed + " kt" },
     { label: "HEADING", value: String(v.heading).padStart(3, "0") + "°" },
     { label: "FUEL", value: v.fuel + "%" },
-    { label: "WAKTU", value: formatClock(v.timeLeft) },
+    { label: "SKOR", value: String(v.score) },
   ];
   boxes.forEach((box, i) => {
     const x = 14 + i * 253, y = 12, w = 241, h = 110;
     panel(ctx, x, y, w, h);
     text(ctx, box.label, x + w / 2, y + 34, 24, "#ffd166", "center", 800);
-    const urgent = box.label === "WAKTU" && v.timeLeft < 30;
-    text(ctx, box.value, x + w / 2, y + 90, 46, urgent ? "#ff6b6b" : "#ffffff", "center", 800);
+    text(ctx, box.value, x + w / 2, y + 90, 46, box.label === "SKOR" ? "#ffd166" : "#ffffff", "center", 800);
     if (box.label === "FUEL") {
       ctx.fillStyle = "#2a3049";
       ctx.fillRect(x + 18, y + 98, w - 36, 7);
@@ -79,10 +82,9 @@ export function drawHudTopBar(ctx, view) {
       ctx.fillRect(x + 18, y + 98, (w - 36) * clamp(v.fuel / 100, 0, 1), 7);
     }
   });
-  // Baris kedua: throttle + flaps + angin/gust + kargo/stall + ghost split.
-  // Panel yang sama dengan v1, teks diperbesar 15px -> 19-20px.
+  // Baris kedua kiri: throttle + flaps + gust + kargo/stall + termal.
   const { state, mission } = view;
-  panel(ctx, 14, 132, 470, 86);
+  panel(ctx, 14, 132, 470, 110);
   text(ctx, "THROTTLE", 28, 158, 19, "#ffd166", "left", 800);
   ctx.fillStyle = "#2a3049";
   ctx.fillRect(28, 166, 190, 14);
@@ -96,10 +98,34 @@ export function drawHudTopBar(ctx, view) {
   const stallNow = view.aircraft ? effectiveStallSpeed(state, view.aircraft) : 0;
   let thirdLine = "STALL " + stallNow + " kt";
   if ((state.cargoKg || 0) > 0) thirdLine = "KARGO " + state.cargoKg + " kg · STALL " + stallNow + " kt";
-  if (mission.ghost && mission.ghost.splitSec !== null) {
-    thirdLine += mission.ghost.ahead ? " · GHOST " + mission.ghost.splitSec + "s" : " · GHOST +" + mission.ghost.splitSec + "s";
-  }
   text(ctx, thirdLine, 28, 206, 19, "#ffd98a", "left", 800);
+  const thLine = state.thermalActive ? thermalLabel({ lift: state.thermalLift, column: true }) + " — lift naik!" : "TERMAL — cari kolom cyan";
+  text(ctx, thLine, 28, 232, 19, state.thermalActive ? "#7dd3fc" : "#9aa4c0", "left", 800);
+  // Chip countdown besar di tengah baris kedua.
+  panel(ctx, 496, 132, 204, 110);
+  text(ctx, "WAKTU", 598, 162, 20, "#ffd166", "center", 800);
+  text(ctx, formatClock(v.timeLeft), 598, 208, 40, v.timeLeft < 30 ? "#ff6b6b" : "#ffffff", "center", 800);
+  text(ctx, "countdown misi", 598, 232, 15, "#9aa4c0", "center", 700);
+  drawDuelPanel(ctx, view);
+}
+
+// Panel DUEL head-to-head: kamu vs rival ghost — ring selesai, skor,
+// dan split detik, besar dan terbaca di cover/downscale.
+export function drawDuelPanel(ctx, view) {
+  const { state, mission } = view;
+  const duel = duelState(mission, state);
+  const x = 712, y = 132, w = 554, h = 110;
+  panel(ctx, x, y, w, h, "rgba(16,20,38,0.94)");
+  if (!duel) {
+    text(ctx, "DUEL RIVAL", x + 16, y + 32, 20, "#ffd166", "left", 800);
+    text(ctx, "Rute ini tanpa rival ghost", x + 16, y + 66, 19, "#cdd6f4", "left", 700);
+    return;
+  }
+  const splitTxt = duel.splitSec === null ? "split —" : duel.splitSec < 0 ? "split " + duel.splitSec + "s DI DEPAN" : "split +" + duel.splitSec + "s DI BELAKANG";
+  text(ctx, "DUEL vs " + (view.rivalName || "Sriti Turbo"), x + 16, y + 30, 20, "#ffd166", "left", 800);
+  text(ctx, splitTxt, x + w - 16, y + 30, 19, duel.playerAhead ? "#8be28b" : "#ffcf6b", "right", 800);
+  text(ctx, "KAMU  ring " + duel.playerRings + "/" + duel.totalRings + " · skor " + duel.playerScore, x + 16, y + 66, 23, "#ffffff", "left", 800);
+  text(ctx, "RIVAL ring " + duel.rivalRings + "/" + duel.totalRings + " · skor " + duel.rivalScore, x + 16, y + 98, 23, "#cfe0ff", "left", 800);
 }
 
 export function drawWarnings(ctx, view) {
@@ -114,8 +140,20 @@ export function drawWarnings(ctx, view) {
   msgs.forEach((m, i) => {
     const blink = state.stalling && Math.sin(state.time * 9) < -0.2;
     if (blink && i === 0) return;
-    outlinedText(ctx, m.t, 660, 248 + i * 34, 25, m.c, "center");
+    outlinedText(ctx, m.t, 660, 274 + i * 34, 25, m.c, "center");
   });
+}
+
+// Indikator approach saat final: glidepath/alignment/sink langsung,
+// panel besar di atas banner misi supaya pilot bisa mengoreksi.
+export function drawApproachIndicator(ctx, view) {
+  const { state, mission } = view;
+  if (!state.airborne || mission.nextRing < mission.rings.length) return;
+  const live = approachLive(state, getIsland(mission.route.to));
+  const x = 340, y = 596, w = 600, h = 52;
+  panel(ctx, x, y, w, h, "rgba(10,16,30,0.94)");
+  const color = live.onGlide && live.aligned ? "#8be28b" : "#ffcf6b";
+  text(ctx, approachHudLabel(live), x + w / 2, y + 35, 21, color, "center", 800);
 }
 
 export function objectiveText(view) {
@@ -133,7 +171,7 @@ export function objectiveText(view) {
     if (goal === "lembah") return "Objective: tetap di bawah plafon 430 m menuju " + dest;
     if (goal === "formasi") return "Objective: ikuti ghost leader rapat-rapat ke kapal karam";
     if (goal === "darurat") return "Objective: mesin batuk — meluncur hemat ke " + dest;
-    return "Objective: lewati ring emas " + (mission.nextRing + 1) + "/" + mission.rings.length + ", lalu mendarat di " + dest;
+    return "Objective: ring berikutnya " + (mission.nextRing + 1) + "/" + mission.rings.length + " · selesai " + mission.ringsPassed + " · mendarat di " + dest;
   }
   return "Objective: final approach — mendarat mulus di " + dest;
 }
@@ -148,7 +186,7 @@ export function drawMissionBanner(ctx, view) {
   text(ctx, objectiveText(view), x + w / 2, y + 32, 22, "#cdd6f4", "center", 700);
   const title = "Rute " + String(mission.route.no).padStart(2, "0") + " — " + mission.route.name;
   text(ctx, title, x + w / 2, y + 72, 33, "#ffffff", "center", 800);
-  let scoreLine = "SKOR " + v.score + " · RING " + mission.ringsPassed + "/" + mission.rings.length +
+  let scoreLine = "SKOR " + v.score + " · RING SELESAI " + mission.ringsPassed + "/" + mission.rings.length +
     " · DAMAGE " + Math.round(state.damage) + "%";
   if (mission.ghost && mission.ghost.splitSec !== null) {
     scoreLine += mission.ghost.ahead ? " · GHOST " + mission.ghost.splitSec + "s" : " · GHOST +" + mission.ghost.splitSec + "s";
@@ -170,6 +208,7 @@ export function drawMinimap(ctx, view) {
 export function drawFlightHud(ctx, view) {
   drawHudTopBar(ctx, view);
   drawWarnings(ctx, view);
+  drawApproachIndicator(ctx, view);
   drawMissionBanner(ctx, view);
   drawMinimap(ctx, view);
   if (view.paused) {
@@ -246,34 +285,33 @@ export function drawTitleScreen(ctx, view) {
 export function drawAtlasScreen(ctx, view) {
   drawSkyBackdrop(ctx, false);
   outlinedText(ctx, "ATLAS LANGIT", 640, 78, 62, "#ffd98a", "center");
-  text(ctx, "Codex kurir: 18 rute · 12 goal · 12 pesawat · 10 landmark — campaign 3 bab", 640, 112, 22, "#ffffff", "center", 700);
+  text(ctx, "Codex kurir: 18 rute · 12 goal · 12 pesawat · 10 landmark — Bab 1 Kurir Fajar · Bab 2 Angin Silang · Bab 3 Malam Badai", 640, 112, 19, "#ffffff", "center", 700);
 
   // Kartu rute kiri (2 kolom x 9 baris).
-  panel(ctx, 30, 132, 500, 578);
-  text(ctx, "18 RUTE KURIR", 50, 168, 26, "#ffd166", "left", 800);
+  panel(ctx, 30, 132, 500, 462);
+  text(ctx, "18 RUTE KURIR", 50, 166, 26, "#ffd166", "left", 800);
   ROUTES.forEach((route, i) => {
     const col = i % 2, row = Math.floor(i / 2);
-    const x = 50 + col * 250, y = 196 + row * 54;
+    const x = 50 + col * 250, y = 186 + row * 46;
     const shortName = route.name.replace(" ke Pulau ", " → ").replace(" ke ", " → ")
       .replace("Formasi Rescue Kapal Karam", "Formasi Kapal Karam")
       .replace("Glide Darurat Kurir Terakhir", "Glide Darurat Terakhir")
       .replace("Balap Ghost Karang Dara", "Balap Ghost Dara")
       .replace("Lembah Rendah Badai Luma", "Lembah Rendah Luma");
-    text(ctx, String(route.no).padStart(2, "0") + " " + shortName.slice(0, 23), x, y, 16, "#ffffff", "left", 800);
+    text(ctx, String(route.no).padStart(2, "0") + " " + shortName.slice(0, 23), x, y, 15.5, "#ffffff", "left", 800);
     const tags = routeTags(route);
-    text(ctx, GOAL_TYPES[route.goal].name + " · Par " + formatParTime(route.parTime), x, y + 21, 14, "#ffd98a", "left", 700);
-    if (tags.length) text(ctx, tags.join(" · "), x, y + 38, 12.5, "#9aa4c0", "left", 700);
+    text(ctx, GOAL_TYPES[route.goal].name + " · Par " + formatParTime(route.parTime), x, y + 18, 13.5, "#ffd98a", "left", 700);
+    if (tags.length) text(ctx, tags.join(" · "), x, y + 31, 11.5, "#9aa4c0", "left", 700);
   });
-  text(ctx, CHAPTERS.map((c) => c.name).join("  ·  "), 50, 696, 13.5, "#ffd98a", "left", 700);
 
   // Kartu pesawat tengah.
-  panel(ctx, 546, 132, 412, 578);
-  text(ctx, "12 PESAWAT", 566, 168, 26, "#ffd166", "left", 800);
+  panel(ctx, 546, 132, 412, 462);
+  text(ctx, "12 PESAWAT", 566, 166, 26, "#ffd166", "left", 800);
   AIRCRAFT.forEach((plane, i) => {
-    const y = 196 + i * 42;
+    const y = 186 + i * 33;
     const r = aircraftRatings(plane);
-    text(ctx, plane.name, 566, y, 19, plane.id === view.aircraft.id ? "#ffd166" : "#ffffff", "left", 800);
-    text(ctx, plane.role + " · kargo " + plane.cargo + " kg", 566, y + 19, 13, "#9aa4c0", "left", 700);
+    text(ctx, plane.name, 566, y, 18, plane.id === view.aircraft.id ? "#ffd166" : "#ffffff", "left", 800);
+    text(ctx, plane.role + " · kargo " + plane.cargo + " kg", 566, y + 16, 12.5, "#9aa4c0", "left", 700);
     const vals = [r.speed, r.agility, r.fuel, r.cargo];
     vals.forEach((v, bi) => {
       const bx = 742 + bi * 54;
@@ -283,17 +321,31 @@ export function drawAtlasScreen(ctx, view) {
       }
     });
   });
-  text(ctx, "bar: SPEED · AGILITY · FUEL · CARGO", 566, 696, 13.5, "#ffd98a", "left", 700);
+  text(ctx, "bar: SPEED · AGILITY · FUEL · CARGO", 566, 580, 13, "#ffd98a", "left", 700);
 
   // Landmark kanan.
-  panel(ctx, 974, 132, 276, 578);
-  text(ctx, "10 LANDMARK", 992, 168, 26, "#ffd166", "left", 800);
+  panel(ctx, 974, 132, 276, 462);
+  text(ctx, "10 LANDMARK", 992, 166, 26, "#ffd166", "left", 800);
   LANDMARKS.forEach((lm, i) => {
-    const y = 200 + i * 49;
-    text(ctx, lm.name, 992, y, 16.5, "#ffffff", "left", 800);
-    text(ctx, getIsland(lm.island).name, 992, y + 20, 13.5, "#9aa4c0", "left", 700);
+    const y = 192 + i * 40;
+    text(ctx, lm.name, 992, y, 16, "#ffffff", "left", 800);
+    text(ctx, getIsland(lm.island).name, 992, y + 17, 13, "#9aa4c0", "left", 700);
   });
-  text(ctx, "GHOST = balap rival · KARGO = stall naik · GUST = embusan angin", 640, 736, 17, "#ffd98a", "center", 800);
+
+  // Kartu sistem v3: termal, approach grade, duel — bukti depth codex.
+  const cards = [
+    { title: "TERMAL — 3 kolom/rute", lines: ["Lift +2.4 s/d +4.6 m/s di kolom cyan.", "Bonus termal maks 150 dari detik di kolom."], color: "#7dd3fc" },
+    { title: "APPROACH GRADE — /600", lines: ["Glidepath RMS + alignment + sink rate.", "Tiga komponen menjumlah persis ke landing."], color: "#8be28b" },
+    { title: "DUEL RIVAL — head-to-head", lines: ["Ring + skor + split detik vs ghost rival.", "Menang duel: bonus 300, split depan: 150."], color: "#ffd166" },
+  ];
+  cards.forEach((card, i) => {
+    const x = 30 + i * 415, y = 606, w = 400, h = 104;
+    panel(ctx, x, y, w, h, "rgba(14,18,34,0.95)");
+    text(ctx, card.title, x + 16, y + 34, 20, card.color, "left", 800);
+    text(ctx, card.lines[0], x + 16, y + 62, 15.5, "#ffffff", "left", 700);
+    text(ctx, card.lines[1], x + 16, y + 86, 15.5, "#cdd6f4", "left", 700);
+  });
+  text(ctx, "DUEL = balap rival · KARGO = stall naik · GUST = embusan · TERMAL = lift kolom", 640, 736, 17, "#ffd98a", "center", 800);
   text(ctx, "Tekan A / Esc untuk kembali", 640, 762, 18, "#cdd6f4", "center", 800);
 }
 
@@ -312,22 +364,23 @@ function drawVerdictPanel(ctx, x, y, w, h, verdict, aircraftName) {
   ctx.beginPath(); ctx.arc(x + w - 52, y + 31, 27, 0, Math.PI * 2); ctx.fill();
   text(ctx, letter, x + w - 52, y + 43, 34, "#14102a", "center", 800);
   text(ctx, verdict.routeName + " · " + aircraftName + " · Par " + formatParTime(verdict.parTime || 0), x + w / 2, y + 90, 17, "#ffd98a", "center", 700);
-  let ry = y + 126;
+  let ry = y + 116;
   for (const row of verdict.rows) {
-    text(ctx, row.label, x + 24, ry, 20, "#cdd6f4", "left", 700);
-    text(ctx, String(row.value), x + w - 24, ry, 20, row.value < 0 ? "#ff6b6b" : "#ffffff", "right", 800);
-    ry += 31;
+    text(ctx, row.label, x + 24, ry, 19, "#cdd6f4", "left", 700);
+    text(ctx, String(row.value), x + w - 24, ry, 19, row.value < 0 ? "#ff6b6b" : "#ffffff", "right", 800);
+    ry += 24;
   }
   ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(x + 24, ry - 21); ctx.lineTo(x + w - 24, ry - 21); ctx.stroke();
-  text(ctx, "TOTAL · GRADE " + letter, x + 24, ry + 12, 26, "#ffd166", "left", 800);
-  text(ctx, String(verdict.total), x + w - 24, ry + 12, 32, "#ffd166", "right", 800);
-  ry += 46;
+  ctx.beginPath(); ctx.moveTo(x + 24, ry - 17); ctx.lineTo(x + w - 24, ry - 17); ctx.stroke();
+  text(ctx, "TOTAL · GRADE " + letter, x + 24, ry + 9, 26, "#ffd166", "left", 800);
+  text(ctx, String(verdict.total), x + w - 24, ry + 9, 32, "#ffd166", "right", 800);
+  ry += 36;
   text(ctx, "REPLAY PENERBANGAN", x + 24, ry, 16, "#ffd166", "left", 800);
-  ry += 25;
-  verdict.log.slice(0, 10).forEach((line, i) => {
-    text(ctx, (i + 1) + ". " + line, x + 24, ry, 15.5, "#e8ecf8", "left", 600);
-    ry += 21.5;
+  ry += 22;
+  const shownLog = verdict.log.length <= 9 ? verdict.log : [...verdict.log.slice(0, 8), verdict.log[verdict.log.length - 1]];
+  shownLog.forEach((line, i) => {
+    text(ctx, (i + 1) + ". " + line, x + 24, ry, 14.5, "#e8ecf8", "left", 600);
+    ry += 19;
   });
 }
 
